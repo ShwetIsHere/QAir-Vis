@@ -118,6 +118,11 @@ const triggerRange = jest.fn();
 const triggerFunction = jest.fn();
 const triggerSelect = jest.fn();
 let inhalerCountData = { remaining_doses: 25, total_doses: 30 };
+let emergencyContactsData: Array<{
+  name: string;
+  phone_number: string;
+  is_primary: boolean;
+}> = [{ name: 'Dr. Smith', phone_number: '+1234567890', is_primary: true }];
 let triggerRecords: Array<Record<string, unknown>> = [];
 let triggerQueryError: { code: string; message: string; hint?: string } | null =
   null;
@@ -125,6 +130,26 @@ let missingWeatherColumnOnce = false;
 
 const client = {
   from: jest.fn((table: string) => {
+    if (table === 'emergency_contacts') {
+      const query = {
+        select: jest.fn().mockReturnThis(),
+        eq: jest.fn().mockReturnThis(),
+        order: jest.fn().mockImplementation(() =>
+          Promise.resolve({
+            data: emergencyContactsData,
+            error: null,
+          }),
+        ),
+        maybeSingle: jest.fn().mockImplementation(() =>
+          Promise.resolve({
+            data: emergencyContactsData[0] || null,
+            error: null,
+          }),
+        ),
+      };
+      return query;
+    }
+
     if (table === 'inhaler_count') {
       const query = {
         select: jest.fn(),
@@ -200,6 +225,9 @@ beforeEach(() => {
     error: null,
   });
   inhalerCountData = { remaining_doses: 25, total_doses: 30 };
+  emergencyContactsData = [
+    { name: 'Dr. Smith', phone_number: '+1234567890', is_primary: true },
+  ];
 });
 
 async function renderMap() {
@@ -788,4 +816,37 @@ test('schedules strict warning notification when triggers are below 5', async ()
       }),
     }),
   );
+});
+
+test('opens SMS to emergency contact with asthma attack details, time, date, data and map location on record trigger', async () => {
+  const { Linking } = require('react-native');
+  const openURLSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
+  openMeteoFetchMock();
+
+  const app = await renderMap();
+  const recordButton = app.root.findByProps({
+    testID: 'record-trigger',
+  });
+
+  await ReactTestRenderer.act(async () => {
+    recordButton.props.onPress();
+  });
+
+  expect(openURLSpy).toHaveBeenCalledWith(
+    expect.stringMatching(/^sms:\+1234567890(\?|&)body=/),
+  );
+
+  const callArgs = openURLSpy.mock.calls.find(call =>
+    typeof call[0] === 'string' && call[0].startsWith('sms:'),
+  );
+  expect(callArgs).toBeDefined();
+
+  const decoded = decodeURIComponent(callArgs![0]);
+  expect(decoded).toContain('ASTHMA ATTACK ALERT');
+  expect(decoded).toContain('maps.google.com/?q=22.300000,70.780000');
+  expect(decoded).toContain('Date:');
+  expect(decoded).toContain('Time:');
+  expect(decoded).toContain('AQI: 42');
+
+  openURLSpy.mockRestore();
 });

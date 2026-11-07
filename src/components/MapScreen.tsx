@@ -832,6 +832,96 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
     });
   }, []);
 
+  const sendEmergencyAlertMessage = useCallback(
+    async (
+      coordinate: { latitude: number; longitude: number },
+      env: Environment | null,
+    ) => {
+      try {
+        const { data: contacts, error } = await client
+          .from('emergency_contacts')
+          .select('name, phone_number, is_primary')
+          .eq('user_id', user.id)
+          .order('is_primary', { ascending: false });
+
+        if (error) {
+          console.warn('Could not load emergency contacts for alert:', error);
+          return;
+        }
+
+        const contactList = Array.isArray(contacts) ? contacts : [];
+        if (contactList.length === 0) {
+          Alert.alert(
+            'No Emergency Contact',
+            'Trigger recorded, but no emergency contact is saved. Please add an emergency contact in your Profile so they receive your location during asthma attacks.',
+            [
+              { text: 'Add Contact', onPress: () => setProfileOpen(true) },
+              { text: 'Later', style: 'cancel' },
+            ],
+          );
+          return;
+        }
+
+        const primary = contactList.find(c => c.is_primary) || contactList[0];
+        const dialable = primary.phone_number.replace(/[^\d+]/g, '');
+        if (!dialable) {
+          Alert.alert(
+            'Invalid Phone Number',
+            `Emergency contact ${primary.name} does not have a valid phone number.`,
+          );
+          return;
+        }
+
+        const now = new Date();
+        const dateStr = now.toLocaleDateString(undefined, {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        });
+        const timeStr = now.toLocaleTimeString(undefined, {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+
+        const mapsUrl = `https://maps.google.com/?q=${coordinate.latitude.toFixed(6)},${coordinate.longitude.toFixed(6)}`;
+        const userName = user.user_metadata?.full_name || 'I';
+
+        const envDetails = env
+          ? `AQI: ${Math.round(env.aqi)} (${getAqiCategory(env.aqi)}) • PM2.5: ${
+              env.pm25 ?? 'N/A'
+            } µg/m³ • Temp: ${env.temperature}°C • Humidity: ${env.humidity}%`
+          : 'Environmental readings unavailable';
+
+        const messageBody =
+          `🚨 ASTHMA ATTACK ALERT!\n` +
+          `${userName} has experienced an asthma attack and recorded an inhaler trigger.\n\n` +
+          `📅 Date: ${dateStr}\n` +
+          `⏰ Time: ${timeStr}\n` +
+          `📍 Map Location: ${mapsUrl}\n` +
+          `🌤 Conditions: ${envDetails}\n\n` +
+          `Please check on them or send help immediately.`;
+
+        const separator = Platform.OS === 'ios' ? '&' : '?';
+        const smsUrl = `sms:${dialable}${separator}body=${encodeURIComponent(messageBody)}`;
+
+        try {
+          if (typeof Linking.openURL === 'function') {
+            await Linking.openURL(smsUrl);
+          }
+        } catch {
+          Alert.alert(
+            'Unable to Send SMS',
+            'Your device could not open the messaging app.',
+          );
+        }
+      } catch (err) {
+        console.warn('Emergency alert message failed:', err);
+      }
+    },
+    [client, user],
+  );
+
   const openSos = useCallback(async () => {
     if (sosBusy) {
       return;
@@ -1064,6 +1154,13 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
             }°C`
           : 'Trigger recorded. Weather readings were unavailable.',
       );
+
+      // Send emergency message with attack details, date, time, and map location
+      try {
+        await sendEmergencyAlertMessage(coordinate, currentEnvironment);
+      } catch (smsErr) {
+        console.warn('Could not launch emergency alert message:', smsErr);
+      }
     } catch (error) {
       setTriggerMessage(
         error instanceof Error
@@ -1073,7 +1170,15 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
     } finally {
       setRecordingTrigger(false);
     }
-  }, [checkDoseNotifications, client, count, loadEnvironment, loadTriggers, user.id]);
+  }, [
+    checkDoseNotifications,
+    client,
+    count,
+    loadEnvironment,
+    loadTriggers,
+    sendEmergencyAlertMessage,
+    user.id,
+  ]);
 
   if (selectedTrigger) {
     return (
