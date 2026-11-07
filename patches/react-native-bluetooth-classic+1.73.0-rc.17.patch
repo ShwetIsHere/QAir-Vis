@@ -13,6 +13,68 @@ index 0daf907..6560931 100644
      compileSdkVersion getExtOrDefault('compileSdkVersion', 34)
      buildToolsVersion getExtOrDefault('buildToolsVersion', "34.0.0")
  
+diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java
+index f994a0a..6d6d2ea 100644
+--- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java
++++ b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java
+@@ -248,6 +248,7 @@ public class RNBluetoothClassicModule
+ 
+         getReactApplicationContext().addActivityEventListener(this);
+         getReactApplicationContext().addLifecycleEventListener(this);
++        registerBluetoothReceivers();
+     }
+     // endregion
+ 
+@@ -450,6 +451,49 @@ public class RNBluetoothClassicModule
+         promise.resolve(checkBluetoothAdapter());
+     }
+ 
++    /**
++     * Programmatically enable or disable the Bluetooth adapter.
++     */
++    @ReactMethod
++    @SuppressWarnings("unused")
++    public void setBluetoothEnabled(boolean enabled, Promise promise) {
++        if (mAdapter == null) {
++            promise.resolve(false);
++            return;
++        }
++        try {
++            if (enabled) {
++                if (mAdapter.isEnabled()) {
++                    promise.resolve(true);
++                    return;
++                }
++                boolean success = mAdapter.enable();
++                if (!success) {
++                    Activity activity = getCurrentActivity();
++                    if (activity != null) {
++                        Intent intent = new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE);
++                        activity.startActivityForResult(intent, BluetoothRequest.ENABLE_BLUETOOTH.code);
++                        mEnabledPromise = promise;
++                        return;
++                    }
++                }
++                promise.resolve(success);
++            } else {
++                if (!mAdapter.isEnabled()) {
++                    promise.resolve(false);
++                    return;
++                }
++                boolean success = mAdapter.disable();
++                if (!success) {
++                    openBluetoothSettings();
++                }
++                promise.resolve(success);
++            }
++        } catch (Exception e) {
++            promise.reject("TOGGLE_ERROR", e.getMessage());
++        }
++    }
++
+     /**
+      * Retrieves the currently bonded devices. Bonded devices may or may not be
+      * connected. This
 diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/PairingReceiver.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/PairingReceiver.java
 index fef8352..1c9416c 100644
 --- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/PairingReceiver.java
@@ -40,3 +102,43 @@ index e797b85..1dc0b2b 100644
  
  /**
   * Provides listening to {@link BluetoothAdapter#ACTION_STATE_CHANGED} events.
+diff --git a/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.d.ts b/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.d.ts
+index 88e4e81..7e85aed 100644
+--- a/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.d.ts
++++ b/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.d.ts
+@@ -42,6 +42,10 @@ export default class BluetoothModule {
+      * @return Promise resolved with whether Bluetooth is enabled
+      */
+     isBluetoothEnabled(): Promise<boolean>;
++    /**
++     * Programmatically toggle or request Bluetooth enabled state.
++     */
++    setBluetoothEnabled(enabled: boolean): Promise<boolean>;
+     /**
+      * Requests whether there is data availabled on the Device.  At this point
+      * this is a yes/no, it may be wise to turn it into number of bytes based
+diff --git a/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.js b/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.js
+index f826212..0d62355 100644
+--- a/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.js
++++ b/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.js
+@@ -43,6 +43,20 @@ export default class BluetoothModule {
+     isBluetoothEnabled() {
+         return this._nativeModule.isBluetoothEnabled();
+     }
++    /**
++     * Programmatically toggle or request Bluetooth enabled state.
++     */
++    setBluetoothEnabled(enabled) {
++        if (this._nativeModule.setBluetoothEnabled) {
++            return this._nativeModule.setBluetoothEnabled(enabled);
++        }
++        if (enabled) {
++            return this._nativeModule.requestBluetoothEnabled();
++        } else {
++            this._nativeModule.openBluetoothSettings();
++            return Promise.resolve(false);
++        }
++    }
+     /**
+      * Requests whether there is data availabled on the Device.  At this point
+      * this is a yes/no, it may be wise to turn it into number of bytes based

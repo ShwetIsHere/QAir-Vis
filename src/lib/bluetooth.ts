@@ -112,10 +112,44 @@ class BluetoothService {
   private discoveredDevices: BluetoothDevice[] = [];
   private deviceListeners: Set<DeviceListener> = new Set();
   private connectionListeners: Set<ConnectionListener> = new Set();
+  private powerListeners: Set<(enabled: boolean) => void> = new Set();
+  private isBluetoothPowerOn = false;
   private mockDevicesForTesting: BluetoothDevice[] | null = null;
+
+  constructor() {
+    this.initPowerTracking();
+  }
+
+  private initPowerTracking() {
+    if (this.isClassicSupported()) {
+      try {
+        RNBluetoothClassic.isBluetoothEnabled()
+          .then((enabled: boolean) => {
+            this.isBluetoothPowerOn = !!enabled;
+            this.notifyPowerListeners();
+          })
+          .catch(() => {});
+
+        RNBluetoothClassic.onStateChanged((event: any) => {
+          const state = event?.state;
+          const enabled = state === 'ENABLED' || state === true;
+          this.isBluetoothPowerOn = enabled;
+          if (!enabled) {
+            this.discoveredDevices = [];
+            this.notifyDeviceListeners();
+          }
+          this.notifyPowerListeners();
+        });
+      } catch (_) {}
+    }
+  }
 
   public setMockDevicesForTesting(devices: BluetoothDevice[] | null) {
     this.mockDevicesForTesting = devices;
+    if (devices) {
+      this.isBluetoothPowerOn = true;
+      this.notifyPowerListeners();
+    }
   }
 
   public isClassicSupported(): boolean {
@@ -132,6 +166,83 @@ class BluetoothService {
 
   public getConnectedDevice(): BluetoothDevice | null {
     return this.connectedDevice;
+  }
+
+  public isBluetoothEnabledSync(): boolean {
+    return this.isBluetoothPowerOn;
+  }
+
+  public subscribePower(listener: (enabled: boolean) => void): () => void {
+    this.powerListeners.add(listener);
+    listener(this.isBluetoothPowerOn);
+    return () => {
+      this.powerListeners.delete(listener);
+    };
+  }
+
+  private notifyPowerListeners() {
+    this.powerListeners.forEach(listener => listener(this.isBluetoothPowerOn));
+  }
+
+  public async checkBluetoothEnabled(): Promise<boolean> {
+    if (this.mockDevicesForTesting) {
+      this.isBluetoothPowerOn = true;
+      this.notifyPowerListeners();
+      return true;
+    }
+    if (this.isClassicSupported()) {
+      try {
+        const enabled = await RNBluetoothClassic.isBluetoothEnabled();
+        this.isBluetoothPowerOn = !!enabled;
+        this.notifyPowerListeners();
+        return this.isBluetoothPowerOn;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  public async setBluetoothEnabled(enabled: boolean): Promise<boolean> {
+    if (this.mockDevicesForTesting) {
+      this.isBluetoothPowerOn = enabled;
+      if (!enabled) {
+        this.discoveredDevices = [];
+        this.connectedDevice = null;
+        this.notifyDeviceListeners();
+        this.notifyConnectionListeners();
+      }
+      this.notifyPowerListeners();
+      return true;
+    }
+
+    if (this.isClassicSupported()) {
+      try {
+        let success = false;
+        if (typeof RNBluetoothClassic.setBluetoothEnabled === 'function') {
+          success = await RNBluetoothClassic.setBluetoothEnabled(enabled);
+        } else if (enabled) {
+          success = await RNBluetoothClassic.requestBluetoothEnabled();
+        } else {
+          RNBluetoothClassic.openBluetoothSettings();
+          success = false;
+        }
+
+        this.isBluetoothPowerOn = enabled;
+        if (!enabled) {
+          this.discoveredDevices = [];
+          this.connectedDevice = null;
+          this.notifyDeviceListeners();
+          this.notifyConnectionListeners();
+        }
+        this.notifyPowerListeners();
+        return success;
+      } catch (err) {
+        console.warn('Could not toggle Bluetooth power:', err);
+        return false;
+      }
+    }
+    return false;
   }
 
   public subscribeDevices(listener: DeviceListener): () => void {
@@ -196,6 +307,20 @@ class BluetoothService {
     // 1. CLASSIC BLUETOOTH (Discovers real paired devices like SHWET, and available devices like Wi-Fi and TV)
     if (hasClassicBridge) {
       try {
+        const isEnabled = await this.checkBluetoothEnabled();
+        if (!isEnabled) {
+          // If Bluetooth is disabled, do not attempt to query adapter
+          this.isScanning = false;
+          this.discoveredDevices = [];
+          this.notifyDeviceListeners();
+          return this.discoveredDevices;
+        }
+
+        // Cancel previous ongoing discovery to avoid BLUETOOTH_IN_DISCOVERY error
+        try {
+          await RNBluetoothClassic.cancelDiscovery();
+        } catch (_) {}
+
         // Step 1A: Query Android's real bonded/paired devices from BluetoothAdapter
         const bonded: any[] = await RNBluetoothClassic.getBondedDevices();
         if (Array.isArray(bonded)) {
@@ -244,8 +369,11 @@ class BluetoothService {
           this.discoveredDevices = Array.from(foundMap.values());
           this.notifyDeviceListeners();
         }
-      } catch (err) {
-        console.warn('Classic bluetooth discovery note:', err);
+      } catch (err: any) {
+        const msg = String(err?.message || err);
+        if (!msg.includes('not enabled')) {
+          console.log('Classic bluetooth discovery note:', msg);
+        }
       }
     }
 

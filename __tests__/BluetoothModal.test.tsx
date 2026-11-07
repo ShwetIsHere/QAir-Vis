@@ -85,4 +85,23 @@ test('renders bluetooth modal, scans and connects to a nearby device', async () 
   });
 
   expect(onDisconnected).toHaveBeenCalled();
+
+  // Test authentic Bluetooth power toggle
+  const powerSwitch = app.root.findByProps({ testID: 'bluetooth-switch' });
+  expect(powerSwitch).toBeTruthy();
+  expect(powerSwitch.props.value).toBe(true);
+
+  // Toggle OFF
+  await ReactTestRenderer.act(async () => {
+    await powerSwitch.props.onValueChange(false);
+  });
+  expect(containsText(app, 'Bluetooth is Turned Off')).toBe(true);
+
+  // Toggle ON via the Turn On button
+  const turnOnBtn = app.root.findByProps({ testID: 'turn-on-bluetooth-btn' });
+  expect(turnOnBtn).toBeTruthy();
+  await ReactTestRenderer.act(async () => {
+    await turnOnBtn.props.onPress();
+  });
+  expect(containsText(app, 'Bluetooth Devices')).toBe(true);
 });

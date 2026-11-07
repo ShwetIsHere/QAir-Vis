@@ -7,6 +7,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from 'react-native';
@@ -85,25 +86,64 @@ export default function BluetoothModal({
   const [devices, setDevices] = useState<BluetoothDevice[]>([]);
   const [connectedDevice, setConnectedDevice] = useState<BluetoothDevice | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [bluetoothEnabled, setBluetoothEnabled] = useState(bluetoothService.isBluetoothEnabledSync());
+  const [togglingPower, setTogglingPower] = useState(false);
 
   useEffect(() => {
     const unsubDevices = bluetoothService.subscribeDevices(setDevices);
     const unsubConn = bluetoothService.subscribeConnection(setConnectedDevice);
+    const unsubPower = bluetoothService.subscribePower(setBluetoothEnabled);
 
     return () => {
       unsubDevices();
       unsubConn();
+      unsubPower();
     };
   }, []);
 
-  // Auto scan when modal becomes visible
+  // When modal becomes visible, query real device Bluetooth state
   useEffect(() => {
     if (visible) {
-      handleScan();
+      bluetoothService.checkBluetoothEnabled().then(enabled => {
+        setBluetoothEnabled(enabled);
+        if (enabled) {
+          handleScan();
+        }
+      });
     }
   }, [visible]);
 
+  async function handleToggleBluetooth(nextValue: boolean) {
+    setTogglingPower(true);
+    try {
+      await bluetoothService.setBluetoothEnabled(nextValue);
+      setBluetoothEnabled(nextValue);
+      if (nextValue) {
+        setTimeout(() => {
+          handleScan();
+        }, 500);
+      }
+    } catch {
+      Alert.alert('Bluetooth Error', 'Could not toggle Bluetooth power state.');
+    } finally {
+      setTogglingPower(false);
+    }
+  }
+
   async function handleScan() {
+    const isEnabled = await bluetoothService.checkBluetoothEnabled();
+    if (!isEnabled) {
+      Alert.alert(
+        'Bluetooth is Turned Off',
+        'Please turn on Bluetooth to discover and connect with nearby devices.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Turn On', onPress: () => handleToggleBluetooth(true) },
+        ],
+      );
+      return;
+    }
+
     setScanning(true);
     try {
       await bluetoothService.scanForDevices(scanDurationMs ?? 4500);
@@ -213,6 +253,38 @@ export default function BluetoothModal({
             </Pressable>
           </View>
 
+          {/* Authentic Bluetooth Power Switch */}
+          <View style={styles.toggleCard}>
+            <View style={styles.toggleLeft}>
+              <View
+                style={[
+                  styles.toggleIconCircle,
+                  bluetoothEnabled && styles.toggleIconCircleActive,
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={bluetoothEnabled ? 'bluetooth' : 'bluetooth-off'}
+                  size={20}
+                  color={bluetoothEnabled ? '#38bdf8' : '#64748b'}
+                />
+              </View>
+              <View style={styles.toggleTextWrap}>
+                <Text style={styles.toggleTitle}>Bluetooth</Text>
+                <Text style={styles.toggleSubtitle}>
+                  {bluetoothEnabled ? 'Active • Turned ON' : 'Disabled • Turned OFF'}
+                </Text>
+              </View>
+            </View>
+            <Switch
+              testID="bluetooth-switch"
+              value={bluetoothEnabled}
+              onValueChange={handleToggleBluetooth}
+              disabled={togglingPower}
+              trackColor={{ false: '#334155', true: '#0284c7' }}
+              thumbColor={bluetoothEnabled ? '#38bdf8' : '#94a3b8'}
+            />
+          </View>
+
           {/* Connected Device Banner if active */}
           {connectedDevice && (
             <View style={styles.connectedCard}>
@@ -267,7 +339,11 @@ export default function BluetoothModal({
           {/* Scan Controls Row */}
           <View style={styles.scanControlsRow}>
             <View style={styles.scanStatusRow}>
-              {scanning ? (
+              {!bluetoothEnabled ? (
+                <Text style={[styles.scanStatusText, { color: '#ef4444' }]}>
+                  Bluetooth is currently OFF
+                </Text>
+              ) : scanning ? (
                 <>
                   <ActivityIndicator size="small" color="#38bdf8" />
                   <Text style={styles.scanStatusText}>Scanning for available devices…</Text>
@@ -280,16 +356,24 @@ export default function BluetoothModal({
             </View>
 
             <Pressable
-              disabled={scanning}
+              disabled={scanning || !bluetoothEnabled}
               onPress={handleScan}
-              style={[styles.rescanButton, scanning && styles.rescanButtonDisabled]}
+              style={[
+                styles.rescanButton,
+                (scanning || !bluetoothEnabled) && styles.rescanButtonDisabled,
+              ]}
             >
               <MaterialCommunityIcons
                 name="refresh"
                 size={16}
-                color={scanning ? '#64748b' : '#38bdf8'}
+                color={scanning || !bluetoothEnabled ? '#64748b' : '#38bdf8'}
               />
-              <Text style={[styles.rescanText, scanning && styles.rescanTextDisabled]}>
+              <Text
+                style={[
+                  styles.rescanText,
+                  (scanning || !bluetoothEnabled) && styles.rescanTextDisabled,
+                ]}
+              >
                 Scan Again
               </Text>
             </Pressable>
@@ -300,10 +384,31 @@ export default function BluetoothModal({
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
           >
-            {devices.length === 0 && !scanning ? (
+            {!bluetoothEnabled ? (
               <View style={styles.emptyContainer}>
                 <MaterialCommunityIcons
                   name="bluetooth-off"
+                  size={46}
+                  color="#ef4444"
+                  style={styles.emptyIcon}
+                />
+                <Text style={styles.emptyTitle}>Bluetooth is Turned Off</Text>
+                <Text style={styles.emptyDesc}>
+                  Switch on the Bluetooth toggle above to discover nearby devices and connect.
+                </Text>
+                <Pressable
+                  testID="turn-on-bluetooth-btn"
+                  onPress={() => handleToggleBluetooth(true)}
+                  style={styles.turnOnButton}
+                >
+                  <MaterialCommunityIcons name="bluetooth" size={18} color="#ffffff" />
+                  <Text style={styles.turnOnButtonText}>Turn On Bluetooth</Text>
+                </Pressable>
+              </View>
+            ) : devices.length === 0 && !scanning ? (
+              <View style={styles.emptyContainer}>
+                <MaterialCommunityIcons
+                  name="radar"
                   size={42}
                   color="#64748b"
                   style={styles.emptyIcon}
@@ -443,6 +548,61 @@ const styles = StyleSheet.create({
     padding: 6,
     borderRadius: 8,
     backgroundColor: '#1e293b',
+  },
+  toggleCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#162032',
+    borderWidth: 1,
+    borderColor: '#24344d',
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    marginBottom: 14,
+  },
+  toggleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  toggleIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(100, 116, 139, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toggleIconCircleActive: {
+    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+  },
+  toggleTextWrap: {
+    gap: 2,
+  },
+  toggleTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+  toggleSubtitle: {
+    fontSize: 12,
+    color: '#94a3b8',
+  },
+  turnOnButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#0284c7',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+    marginTop: 14,
+  },
+  turnOnButtonText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#ffffff',
   },
   connectedCard: {
     backgroundColor: 'rgba(16, 185, 129, 0.08)',
