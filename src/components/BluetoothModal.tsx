@@ -230,6 +230,89 @@ export default function BluetoothModal({
     return '#38bdf8';
   }
 
+  function handleOpenSettings() {
+    bluetoothService.openBluetoothSettings();
+  }
+
+  const pairedDevices = devices.filter(d => d.bonded || (d as any).isPaired);
+  const availableDevices = devices.filter(d => !d.bonded && !(d as any).isPaired);
+
+  function renderDeviceItem(device: BluetoothDevice) {
+    const signal = getSignalDetails(device.rssi);
+    const isConnected = connectedDevice?.id === device.id;
+    const isConnecting = connectingId === device.id;
+
+    return (
+      <View
+        key={device.id}
+        style={[styles.deviceItem, isConnected && styles.deviceItemConnected]}
+      >
+        <View style={[styles.deviceIconBox, isConnected && styles.deviceIconBoxConnected]}>
+          <MaterialCommunityIcons
+            name={getDeviceIcon(device.type)}
+            size={22}
+            color={isConnected ? '#10b981' : getDeviceIconColor(device.type)}
+          />
+        </View>
+
+        <View style={styles.deviceInfo}>
+          <View style={styles.deviceNameRow}>
+            <Text style={styles.deviceName}>{device.name}</Text>
+            {(device.bonded || (device as any).isPaired) && (
+              <View style={styles.pairedBadge}>
+                <Text style={styles.pairedBadgeText}>Paired</Text>
+              </View>
+            )}
+          </View>
+          <Text style={styles.deviceModel}>{device.model}</Text>
+
+          <View style={styles.deviceMetaRow}>
+            {device.battery !== undefined && (
+              <View style={styles.deviceMetaItem}>
+                <MaterialCommunityIcons name="battery" size={14} color="#94a3b8" />
+                <Text style={styles.deviceMetaText}>{device.battery}%</Text>
+              </View>
+            )}
+            {device.rssi !== undefined && (
+              <View style={styles.deviceMetaItem}>
+                <Ionicons name="cellular" size={14} color={signal.color} />
+                <Text style={[styles.deviceMetaText, { color: signal.color }]}>
+                  {signal.label} ({device.rssi} dBm)
+                </Text>
+              </View>
+            )}
+          </View>
+        </View>
+
+        {isConnected ? (
+          <Pressable
+            testID={`connected-pill-${device.id}`}
+            onPress={handleDisconnect}
+            style={styles.connectedPill}
+          >
+            <View style={styles.connectedPillDot} />
+            <Text style={styles.connectedPillText}>Connected</Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            testID={`connect-btn-${device.id}`}
+            disabled={isConnecting}
+            onPress={() => handleConnect(device)}
+            style={[styles.connectButton, !device.bonded && styles.pairButton]}
+          >
+            {isConnecting ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Text style={styles.connectButtonText}>
+                {device.bonded ? 'Connect' : 'Pair'}
+              </Text>
+            )}
+          </Pressable>
+        )}
+      </View>
+    );
+  }
+
   return (
     <Modal
       visible={visible}
@@ -351,42 +434,53 @@ export default function BluetoothModal({
             <View style={styles.scanStatusRow}>
               {!bluetoothEnabled ? (
                 <Text style={[styles.scanStatusText, { color: '#ef4444' }]}>
-                  Bluetooth is currently OFF
+                  Bluetooth is OFF
                 </Text>
               ) : scanning ? (
                 <>
                   <ActivityIndicator size="small" color="#38bdf8" />
-                  <Text style={styles.scanStatusText}>Scanning for available devices…</Text>
+                  <Text style={styles.scanStatusText}>Scanning nearby devices…</Text>
                 </>
               ) : (
                 <Text style={styles.scanStatusText}>
-                  {devices.length} available device{devices.length === 1 ? '' : 's'}
+                  {devices.length} device{devices.length === 1 ? '' : 's'} found
                 </Text>
               )}
             </View>
 
-            <Pressable
-              disabled={scanning || !bluetoothEnabled}
-              onPress={handleScan}
-              style={[
-                styles.rescanButton,
-                (scanning || !bluetoothEnabled) && styles.rescanButtonDisabled,
-              ]}
-            >
-              <MaterialCommunityIcons
-                name="refresh"
-                size={16}
-                color={scanning || !bluetoothEnabled ? '#64748b' : '#38bdf8'}
-              />
-              <Text
+            <View style={styles.headerActionsRow}>
+              <Pressable
+                onPress={handleOpenSettings}
+                style={styles.settingsButton}
+                hitSlop={6}
+              >
+                <Ionicons name="settings-sharp" size={13} color="#94a3b8" />
+                <Text style={styles.settingsButtonText}>Settings</Text>
+              </Pressable>
+
+              <Pressable
+                disabled={scanning || !bluetoothEnabled}
+                onPress={handleScan}
                 style={[
-                  styles.rescanText,
-                  (scanning || !bluetoothEnabled) && styles.rescanTextDisabled,
+                  styles.rescanButton,
+                  (scanning || !bluetoothEnabled) && styles.rescanButtonDisabled,
                 ]}
               >
-                Scan Again
-              </Text>
-            </Pressable>
+                <MaterialCommunityIcons
+                  name="refresh"
+                  size={15}
+                  color={scanning || !bluetoothEnabled ? '#64748b' : '#38bdf8'}
+                />
+                <Text
+                  style={[
+                    styles.rescanText,
+                    (scanning || !bluetoothEnabled) && styles.rescanTextDisabled,
+                  ]}
+                >
+                  Scan Again
+                </Text>
+              </Pressable>
+            </View>
           </View>
 
           {/* Real Device List */}
@@ -429,71 +523,21 @@ export default function BluetoothModal({
                 </Text>
               </View>
             ) : (
-              devices.map(device => {
-                const signal = getSignalDetails(device.rssi);
-                const isConnected = connectedDevice?.id === device.id;
-                const isConnecting = connectingId === device.id;
-
-                return (
-                  <View key={device.id} style={styles.deviceItem}>
-                    <View style={styles.deviceIconBox}>
-                      <MaterialCommunityIcons
-                        name={getDeviceIcon(device.type)}
-                        size={22}
-                        color={getDeviceIconColor(device.type)}
-                      />
-                    </View>
-
-                    <View style={styles.deviceInfo}>
-                      <View style={styles.deviceNameRow}>
-                        <Text style={styles.deviceName}>{device.name}</Text>
-                        {(device.bonded || (device as any).isPaired) && (
-                          <View style={styles.pairedBadge}>
-                            <Text style={styles.pairedBadgeText}>Paired</Text>
-                          </View>
-                        )}
-                      </View>
-                      <Text style={styles.deviceModel}>{device.model}</Text>
-
-                      <View style={styles.deviceMetaRow}>
-                        {device.battery !== undefined && (
-                          <View style={styles.deviceMetaItem}>
-                            <MaterialCommunityIcons name="battery" size={14} color="#94a3b8" />
-                            <Text style={styles.deviceMetaText}>{device.battery}%</Text>
-                          </View>
-                        )}
-                        {device.rssi !== undefined && (
-                          <View style={styles.deviceMetaItem}>
-                            <Ionicons name="cellular" size={14} color={signal.color} />
-                            <Text style={[styles.deviceMetaText, { color: signal.color }]}>
-                              {signal.label} ({device.rssi} dBm)
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-                    </View>
-
-                    {isConnected ? (
-                      <View style={styles.connectedPill}>
-                        <Text style={styles.connectedPillText}>Connected</Text>
-                      </View>
-                    ) : (
-                      <Pressable
-                        testID={`connect-btn-${device.id}`}
-                        disabled={isConnecting}
-                        onPress={() => handleConnect(device)}
-                        style={styles.connectButton}
-                      >
-                        {isConnecting ? (
-                          <ActivityIndicator size="small" color="#ffffff" />
-                        ) : (
-                          <Text style={styles.connectButtonText}>Connect</Text>
-                        )}
-                      </Pressable>
-                    )}
+              <>
+                {pairedDevices.length > 0 && (
+                  <View style={styles.sectionWrap}>
+                    <Text style={styles.sectionTitle}>PAIRED DEVICES</Text>
+                    {pairedDevices.map(renderDeviceItem)}
                   </View>
-                );
-              })
+                )}
+
+                {availableDevices.length > 0 && (
+                  <View style={[styles.sectionWrap, pairedDevices.length > 0 && { marginTop: 14 }]}>
+                    <Text style={styles.sectionTitle}>AVAILABLE DEVICES</Text>
+                    {availableDevices.map(renderDeviceItem)}
+                  </View>
+                )}
+              </>
             )}
           </ScrollView>
         </View>
@@ -848,6 +892,55 @@ const styles = StyleSheet.create({
     minWidth: 78,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  headerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  settingsButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#1e293b',
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  settingsButtonText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#94a3b8',
+  },
+  sectionWrap: {
+    gap: 8,
+  },
+  sectionTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748b',
+    letterSpacing: 0.8,
+    marginBottom: 2,
+    paddingLeft: 4,
+  },
+  deviceItemConnected: {
+    borderColor: 'rgba(16, 185, 129, 0.4)',
+    backgroundColor: '#142334',
+  },
+  deviceIconBoxConnected: {
+    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+  },
+  connectedPillDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#10b981',
+    marginRight: 5,
+  },
+  pairButton: {
+    backgroundColor: '#0284c7',
   },
   connectButtonText: {
     fontSize: 12,

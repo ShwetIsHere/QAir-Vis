@@ -14,7 +14,7 @@ index 0daf907..6560931 100644
      buildToolsVersion getExtOrDefault('buildToolsVersion', "34.0.0")
  
 diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java
-index f994a0a..7da38c1 100644
+index f994a0a..2dc6d21 100644
 --- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java
 +++ b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java
 @@ -37,6 +37,8 @@ import java.lang.reflect.InvocationTargetException;
@@ -113,6 +113,107 @@ index f994a0a..7da38c1 100644
          }
  
          Log.d(TAG, "getConnectedDevices: " + connected.toString());
+@@ -925,6 +990,86 @@ public class RNBluetoothClassicModule
+         }
+     }
+ 
++    /**
++     * Connect to a Bluetooth device at the Android OS system level (all supported profiles).
++     */
++    @ReactMethod
++    @SuppressWarnings("unused")
++    public void connectSystemDevice(String address, Promise promise) {
++        if (!checkBluetoothAdapter()) {
++            promise.reject(Exceptions.BLUETOOTH_NOT_ENABLED.name(),
++                    Exceptions.BLUETOOTH_NOT_ENABLED.message());
++            return;
++        }
++        try {
++            BluetoothDevice device = mAdapter.getRemoteDevice(address);
++            if (device == null) {
++                promise.reject("DEVICE_NOT_FOUND", "Device not found with address " + address);
++                return;
++            }
++
++            // If device is not bonded yet, initiate pairing
++            if (device.getBondState() != BluetoothDevice.BOND_BONDED) {
++                try {
++                    Method createBondMethod = device.getClass().getMethod("createBond");
++                    createBondMethod.invoke(device);
++                } catch (Exception e) {
++                    Log.d(TAG, "createBond reflection: " + e.getMessage());
++                }
++                NativeDevice nativeDev = new NativeDevice(device);
++                promise.resolve(nativeDev.map());
++                return;
++            }
++
++            // Device is bonded: invoke Android OS connect method for all supported profiles
++            try {
++                Method connectMethod = device.getClass().getMethod("connect");
++                connectMethod.invoke(device);
++            } catch (Exception e) {
++                Log.d(TAG, "connectMethod reflection: " + e.getMessage());
++            }
++
++            NativeDevice nativeDev = new NativeDevice(device);
++            promise.resolve(nativeDev.map());
++        } catch (Exception e) {
++            promise.reject("CONNECT_FAILED", e.getMessage());
++        }
++    }
++
++    /**
++     * Disconnect a Bluetooth device at the Android OS system level.
++     */
++    @ReactMethod
++    @SuppressWarnings("unused")
++    public void disconnectSystemDevice(String address, Promise promise) {
++        if (!checkBluetoothAdapter()) {
++            promise.reject(Exceptions.BLUETOOTH_NOT_ENABLED.name(),
++                    Exceptions.BLUETOOTH_NOT_ENABLED.message());
++            return;
++        }
++        try {
++            BluetoothDevice device = mAdapter.getRemoteDevice(address);
++            if (device != null) {
++                if (mConnections.containsKey(address)) {
++                    DeviceConnection connection = mConnections.remove(address);
++                    try {
++                        connection.disconnect();
++                    } catch (Exception ignored) {}
++                }
++
++                try {
++                    Method disconnectMethod = device.getClass().getMethod("disconnect");
++                    disconnectMethod.invoke(device);
++                } catch (Exception e) {
++                    Log.d(TAG, "disconnectMethod reflection: " + e.getMessage());
++                }
++            }
++            promise.resolve(true);
++        } catch (Exception e) {
++            promise.reject("DISCONNECT_FAILED", e.getMessage());
++        }
++    }
++
+     /**
+      * Check to see whether the requested device has a currently established
+      * connection. Note that
+@@ -1375,6 +1520,13 @@ public class RNBluetoothClassicModule
+      *
+      * @param device the {@link NativeDevice} which was just disconnected
+      */
++    @Override
++    public void onACLConnected(NativeDevice device) {
++        Log.d(TAG, "onACLConnected to " + device.getAddress());
++        BluetoothDeviceEvent event = new BluetoothDeviceEvent(EventType.DEVICE_CONNECTED, device);
++        sendEvent(EventType.DEVICE_CONNECTED, event.map());
++    }
++
+     @Override
+     public void onACLDisconnected(NativeDevice device) {
+         Log.d(TAG, "onACLDisconnected to " + device.getAddress());
 diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/device/NativeDevice.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/device/NativeDevice.java
 index 3e0c9cd..9cd3a16 100644
 --- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/device/NativeDevice.java
@@ -162,6 +263,47 @@ index 3e0c9cd..9cd3a16 100644
          mapped.putString("type", this.getBlutoothTypeString());
  
          if (mDevice.getBluetoothClass() != null) {
+diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/ActionACLReceiver.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/ActionACLReceiver.java
+index a4b081b..1f056cc 100644
+--- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/ActionACLReceiver.java
++++ b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/ActionACLReceiver.java
+@@ -52,10 +52,9 @@ public class ActionACLReceiver extends BroadcastReceiver {
+                     String.format("ACL Disconnected for device %s", device.getAddress()));
+             mCallback.onACLDisconnected(new NativeDevice(device));
+         } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+-            // This is currently ignored for now, all Connections should be managed by the device
+-            // telling the Module when it has successfully opened the connection.
+             Log.d(this.getClass().getSimpleName(),
+                     String.format("ACL Connected for device %s", device.getAddress()));
++            mCallback.onACLConnected(new NativeDevice(device));
+         } else if (BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED.equals(action)) {
+             Log.d(this.getClass().getSimpleName(),
+                     String.format("Connection state changed for device %s from %s to %s",
+@@ -76,22 +75,11 @@ public class ActionACLReceiver extends BroadcastReceiver {
+ 
+     public interface ActionACLCallback {
+ 
+-        /**
+-         * When the {@link BluetoothAdapter} receives an ACTION_ACL_DISCONNECT_REQUESTED event.
+-         * This is the low level disconnect that's been used to actually remove connected
+-         * devices.  It doesn't work with Android to Android devices though, so other events
+-         * were added for logging.
+-         *
+-         * @param device
+-         */
+         void onACLDisconnectRequest(NativeDevice device);
+ 
+-        /**
+-         * Unsure if this is required - it wasn't in the original library so it may be extra.
+-         *
+-         * @param device
+-         */
+         void onACLDisconnected(NativeDevice device);
+ 
++        void onACLConnected(NativeDevice device);
++
+     }
+ }
 diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/DiscoveryReceiver.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/DiscoveryReceiver.java
 index 98e7d30..d930fc8 100644
 --- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/DiscoveryReceiver.java
@@ -251,7 +393,7 @@ index e797b85..1dc0b2b 100644
  /**
   * Provides listening to {@link BluetoothAdapter#ACTION_STATE_CHANGED} events.
 diff --git a/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.d.ts b/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.d.ts
-index 88e4e81..7e85aed 100644
+index 88e4e81..7d3c0ef 100644
 --- a/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.d.ts
 +++ b/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.d.ts
 @@ -42,6 +42,10 @@ export default class BluetoothModule {
@@ -265,8 +407,17 @@ index 88e4e81..7e85aed 100644
      /**
       * Requests whether there is data availabled on the Device.  At this point
       * this is a yes/no, it may be wise to turn it into number of bytes based
+@@ -109,6 +113,8 @@ export default class BluetoothModule {
+      * @param address the address to check for connection
+      */
+     getConnectedDevice(address: string): Promise<BluetoothDevice>;
++    connectSystemDevice(address: string): Promise<BluetoothDevice>;
++    disconnectSystemDevice(address: string): Promise<boolean>;
+     /**
+      * Write the provided message to the device.  The `message` can be provided
+      * as either:
 diff --git a/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.js b/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.js
-index f826212..0d62355 100644
+index f826212..6c478a4 100644
 --- a/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.js
 +++ b/node_modules/react-native-bluetooth-classic/lib/BluetoothModule.js
 @@ -43,6 +43,20 @@ export default class BluetoothModule {
@@ -290,3 +441,33 @@ index f826212..0d62355 100644
      /**
       * Requests whether there is data availabled on the Device.  At this point
       * this is a yes/no, it may be wise to turn it into number of bytes based
+@@ -140,6 +154,29 @@ export default class BluetoothModule {
+             return new BluetoothDevice(connected, this);
+         });
+     }
++    /**
++     * Connect to device at the Android system level.
++     */
++    connectSystemDevice(address) {
++        return __awaiter(this, void 0, void 0, function* () {
++            if (this._nativeModule.connectSystemDevice) {
++                let connected = yield this._nativeModule.connectSystemDevice(address);
++                return new BluetoothDevice(connected, this);
++            }
++            return this.connectToDevice(address);
++        });
++    }
++    /**
++     * Disconnect device at the Android system level.
++     */
++    disconnectSystemDevice(address) {
++        return __awaiter(this, void 0, void 0, function* () {
++            if (this._nativeModule.disconnectSystemDevice) {
++                return yield this._nativeModule.disconnectSystemDevice(address);
++            }
++            return yield this._nativeModule.disconnectFromDevice(address);
++        });
++    }
+     /**
+      * Wraps connected NativeDevice.
+      *

@@ -102,6 +102,7 @@ test('renders bluetooth modal, scans and connects to a nearby device', async () 
   expect(turnOnBtn).toBeTruthy();
   await ReactTestRenderer.act(async () => {
     await turnOnBtn.props.onPress();
+    await new Promise<void>(resolve => setTimeout(resolve, 600));
   });
   expect(containsText(app, 'Bluetooth Devices')).toBe(true);
 });
