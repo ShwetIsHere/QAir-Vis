@@ -1,19 +1,44 @@
 {
   "expo": {
-    "name": "QAir-Vis",
+    "name": "QAir",
     "slug": "qair-vis",
     "version": "0.0.1",
     "orientation": "portrait",
-    "userInterfaceStyle": "automatic",
+    "icon": "./assets/logo.png",
+    "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.qairvis.app"
+      "bundleIdentifier": "com.qairvis.app",
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "QAir needs Bluetooth to connect to your smart inhaler and air quality monitoring devices.",
+        "NSBluetoothPeripheralUsageDescription": "QAir needs Bluetooth to communicate with smart inhaler devices."
+      }
     },
     "android": {
-      "package": "com.qairvis.app"
+      "package": "com.qairvis.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/logo.png",
+        "backgroundColor": "#0b1220"
+      },
+      "permissions": [
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION"
+      ]
     },
     "plugins": [
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "modes": ["peripheral", "central"],
+          "bluetoothAlwaysPermission": "Allow QAir to connect to your smart inhaler and air monitoring sensors."
+        }
+      ]
     ]
   }
 }

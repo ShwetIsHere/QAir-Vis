@@ -27,6 +27,7 @@ import { fetchEnvironment, getAqiCategory } from '../lib/environment';
 import type { Environment } from '../lib/environment';
 import TriggerDetailScreen from './TriggerDetailScreen';
 import ProfileScreen from './ProfileScreen';
+import BluetoothModal from './BluetoothModal';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -217,6 +218,7 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
   const [triggersLoading, setTriggersLoading] = useState(true);
   const [triggersError, setTriggersError] = useState('');
   const [profileOpen, setProfileOpen] = useState(false);
+  const [bluetoothModalOpen, setBluetoothModalOpen] = useState(false);
   const [signOutError, setSignOutError] = useState('');
   const [recordingTrigger, setRecordingTrigger] = useState(false);
   const [triggerMessage, setTriggerMessage] = useState('');
@@ -975,7 +977,7 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Bluetooth inhaler connection information"
-          onPress={showBluetoothInfo}
+          onPress={() => setBluetoothModalOpen(true)}
           style={styles.bluetoothButton}
         >
           <MaterialCommunityIcons name="bluetooth" color="#eef2ff" size={24} />
@@ -1265,6 +1267,12 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
           </LinearGradient>
         </View>
       )}
+
+      <BluetoothModal
+        visible={bluetoothModalOpen}
+        onClose={() => setBluetoothModalOpen(false)}
+        onSyncDoses={() => loadCount()}
+      />
     </View>
   );
 }

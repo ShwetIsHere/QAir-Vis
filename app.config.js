@@ -14,6 +14,8 @@ const mapsPlugin = googleMapsApiKey
 module.exports = ({ config }) => ({
   ...config,
   ...app,
+  name: 'QAir',
+  icon: './assets/logo.png',
   plugins: [
     ...(app.plugins ?? []),
     'expo-font',
@@ -23,7 +25,7 @@ module.exports = ({ config }) => ({
       'expo-location',
       {
         locationWhenInUsePermission:
-          'QAir-Vis uses your location to show your position on the map.',
+          'QAir uses your location to show your position and record inhaler triggers.',
       },
     ],
     ...(mapsPlugin ? [mapsPlugin] : []),
