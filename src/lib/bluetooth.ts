@@ -83,9 +83,70 @@ export async function requestBluetoothPermissions(): Promise<boolean> {
   }
 }
 
-function inferDeviceType(name?: string | null, deviceClass?: string | null): BluetoothDevice['type'] {
-  const text = `${name || ''} ${deviceClass || ''}`.toLowerCase();
-  if (text.includes('tv') || text.includes('stb') || text.includes('box') || text.includes('screen')) {
+const MAC_REGEX = /^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$/;
+
+export function formatDeviceClass(rawClass: any, name?: string): string {
+  let major: number | undefined;
+  let specific: number | undefined;
+
+  if (typeof rawClass === 'object' && rawClass !== null) {
+    major = rawClass.majorClass ?? rawClass.majorDeviceClass;
+    specific = rawClass.deviceClass;
+  }
+
+  const n = (name || '').toLowerCase();
+  if (n.includes('tv') || n.includes('stb') || n.includes('crystal') || specific === 1032) {
+    return 'Smart TV';
+  }
+  if (n.includes('laptop') || specific === 260) {
+    return 'Laptop';
+  }
+  if (n.includes('pc') || specific === 268) {
+    return 'Computer / PC';
+  }
+  if (major === 256) {
+    return 'Computer / Laptop';
+  }
+  if (major === 512 || n.includes('phone') || n.includes('m30s') || n.includes('galaxy') || n.includes('wi-fi')) {
+    return 'Smartphone';
+  }
+  if (major === 1024) {
+    return 'Audio / Video';
+  }
+  if (major === 1280) {
+    return 'Wireless Peripheral';
+  }
+  if (major === 1792) {
+    return 'Smart Wearable';
+  }
+  if (major === 2304 || n.includes('inhaler') || n.includes('spiro')) {
+    return 'Health Monitor';
+  }
+
+  if (typeof rawClass === 'string' && rawClass.trim() && rawClass !== '[object Object]') {
+    return rawClass;
+  }
+  return 'Bluetooth Peripheral';
+}
+
+export function getCleanDeviceName(rawName?: string | null, address?: string, deviceClass?: any): string {
+  const name = (rawName || '').trim();
+  const addr = (address || '').trim();
+
+  // If real name is present and is NOT just a raw MAC address:
+  if (name.length > 0 && !MAC_REGEX.test(name) && name.toLowerCase() !== addr.toLowerCase()) {
+    return name;
+  }
+
+  // If name is missing or is just a MAC address, give it an intelligent categorized name:
+  const suffix = addr.length >= 5 ? addr.slice(-5) : addr;
+  const category = formatDeviceClass(deviceClass, name);
+  return `${category} (${suffix})`;
+}
+
+function inferDeviceType(name?: string | null, deviceClass?: any): BluetoothDevice['type'] {
+  const text = `${name || ''}`.toLowerCase();
+  if (text.includes('tv') || text.includes('stb') || text.includes('box') || text.includes('screen') || text.includes('crystal')) {
     return 'tv';
   }
   if (text.includes('laptop') || text.includes('shwet') || text.includes('computer') || text.includes('pc') || text.includes('desktop')) {
@@ -170,6 +231,39 @@ class BluetoothService {
 
   public isBluetoothEnabledSync(): boolean {
     return this.isBluetoothPowerOn;
+  }
+
+  public async syncConnectedDevices(): Promise<BluetoothDevice | null> {
+    if (this.mockDevicesForTesting) {
+      return this.connectedDevice;
+    }
+    const hasClassicBridge = !!(typeof NativeModules !== 'undefined' && NativeModules.RNBluetoothClassic && RNBluetoothClassic);
+    if (hasClassicBridge) {
+      try {
+        const connectedList: any[] = await RNBluetoothClassic.getConnectedDevices();
+        if (Array.isArray(connectedList) && connectedList.length > 0) {
+          const first = connectedList[0];
+          const devId = first.address || first.id;
+          const rawName = (first.name || '').trim();
+          const cleanName = getCleanDeviceName(rawName, devId, first.deviceClass);
+          this.connectedDevice = {
+            id: devId,
+            name: cleanName,
+            address: devId,
+            model: `Paired Device • ${formatDeviceClass(first.deviceClass, cleanName)}`,
+            type: inferDeviceType(cleanName, first.deviceClass),
+            connected: true,
+            bonded: true,
+            dosesRecordedToday: 0,
+          };
+          this.notifyConnectionListeners();
+          return this.connectedDevice;
+        }
+      } catch (e) {
+        console.log('Error syncing connected devices:', e);
+      }
+    }
+    return this.connectedDevice;
   }
 
   public subscribePower(listener: (enabled: boolean) => void): () => void {
@@ -316,6 +410,9 @@ class BluetoothService {
           return this.discoveredDevices;
         }
 
+        // Sync any device currently connected at the Android OS level
+        await this.syncConnectedDevices();
+
         // Cancel previous ongoing discovery to avoid BLUETOOTH_IN_DISCOVERY error
         try {
           await RNBluetoothClassic.cancelDiscovery();
@@ -327,23 +424,34 @@ class BluetoothService {
           bonded.forEach(dev => {
             const devId = dev.address || dev.id;
             if (devId) {
-              const name = (dev.name || 'Paired Device').trim();
-              const isConn = this.connectedDevice?.id === devId;
-              foundMap.set(devId, {
+              const rawName = (dev.name || '').trim();
+              const friendlyName = getCleanDeviceName(rawName, devId, dev.deviceClass);
+              const isConn = dev.connected === true || this.connectedDevice?.id === devId;
+              const deviceObj: BluetoothDevice = {
                 id: devId,
-                name,
+                name: friendlyName,
                 address: devId,
-                model: `Paired Device • ${dev.deviceClass || 'Bluetooth'}`,
-                type: inferDeviceType(name, dev.deviceClass),
+                model: `Paired Device • ${formatDeviceClass(dev.deviceClass, friendlyName)}`,
+                type: inferDeviceType(friendlyName, dev.deviceClass),
                 connected: isConn,
                 bonded: true,
                 dosesRecordedToday: 0,
-              });
+              };
+
+              // If OS reports this device is currently connected, sync to active connected device
+              if (isConn && (!this.connectedDevice || this.connectedDevice.id === devId)) {
+                this.connectedDevice = deviceObj;
+              }
+
+              foundMap.set(devId, deviceObj);
             }
           });
         }
         this.discoveredDevices = Array.from(foundMap.values());
         this.notifyDeviceListeners();
+        if (this.connectedDevice) {
+          this.notifyConnectionListeners();
+        }
 
         // Step 1B: Start Classic Bluetooth Discovery (discovers nearby available phones, TVs, PCs)
         const discovered: any[] = await RNBluetoothClassic.startDiscovery();
@@ -351,23 +459,32 @@ class BluetoothService {
           discovered.forEach(dev => {
             const devId = dev.address || dev.id;
             if (devId && !foundMap.has(devId)) {
-              const name = (dev.name || '').trim();
-              if (name.length > 0) {
-                foundMap.set(devId, {
-                  id: devId,
-                  name,
-                  address: devId,
-                  model: `Available Device • MAC: ${devId}`,
-                  type: inferDeviceType(name, dev.deviceClass),
-                  connected: this.connectedDevice?.id === devId,
-                  bonded: false,
-                  dosesRecordedToday: 0,
-                });
+              const rawName = (dev.name || '').trim();
+              const friendlyName = getCleanDeviceName(rawName, devId, dev.deviceClass);
+              const isConn = dev.connected === true || this.connectedDevice?.id === devId;
+              const deviceObj: BluetoothDevice = {
+                id: devId,
+                name: friendlyName,
+                address: devId,
+                model: `Available Device • MAC: ${devId}`,
+                type: inferDeviceType(friendlyName, dev.deviceClass),
+                connected: isConn,
+                bonded: false,
+                dosesRecordedToday: 0,
+              };
+
+              if (isConn && !this.connectedDevice) {
+                this.connectedDevice = deviceObj;
               }
+
+              foundMap.set(devId, deviceObj);
             }
           });
           this.discoveredDevices = Array.from(foundMap.values());
           this.notifyDeviceListeners();
+          if (this.connectedDevice) {
+            this.notifyConnectionListeners();
+          }
         }
       } catch (err: any) {
         const msg = String(err?.message || err);

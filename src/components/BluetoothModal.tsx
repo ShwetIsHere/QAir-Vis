@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -88,6 +88,7 @@ export default function BluetoothModal({
   const [syncing, setSyncing] = useState(false);
   const [bluetoothEnabled, setBluetoothEnabled] = useState(bluetoothService.isBluetoothEnabledSync());
   const [togglingPower, setTogglingPower] = useState(false);
+  const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const unsubDevices = bluetoothService.subscribeDevices(setDevices);
@@ -98,12 +99,18 @@ export default function BluetoothModal({
       unsubDevices();
       unsubConn();
       unsubPower();
+      if (scanTimerRef.current) {
+        clearTimeout(scanTimerRef.current);
+      }
     };
   }, []);
 
   // When modal becomes visible, query real device Bluetooth state
   useEffect(() => {
     if (visible) {
+      bluetoothService.syncConnectedDevices().then(conn => {
+        if (conn) setConnectedDevice(conn);
+      });
       bluetoothService.checkBluetoothEnabled().then(enabled => {
         setBluetoothEnabled(enabled);
         if (enabled) {
@@ -119,7 +126,8 @@ export default function BluetoothModal({
       await bluetoothService.setBluetoothEnabled(nextValue);
       setBluetoothEnabled(nextValue);
       if (nextValue) {
-        setTimeout(() => {
+        if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
+        scanTimerRef.current = setTimeout(() => {
           handleScan();
         }, 500);
       }
@@ -312,10 +320,12 @@ export default function BluetoothModal({
                     <Text style={styles.connectedStatText}>Battery {connectedDevice.battery}%</Text>
                   </View>
                 )}
-                <View style={styles.connectedStatItem}>
-                  <MaterialCommunityIcons name="bluetooth-connect" size={18} color="#38bdf8" />
-                  <Text style={styles.connectedStatText}>Signal {connectedDevice.rssi} dBm</Text>
-                </View>
+                {connectedDevice.rssi !== undefined && (
+                  <View style={styles.connectedStatItem}>
+                    <MaterialCommunityIcons name="bluetooth-connect" size={18} color="#38bdf8" />
+                    <Text style={styles.connectedStatText}>Signal {connectedDevice.rssi} dBm</Text>
+                  </View>
+                )}
               </View>
 
               <Pressable

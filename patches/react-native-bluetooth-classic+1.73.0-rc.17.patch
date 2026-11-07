@@ -14,10 +14,19 @@ index 0daf907..6560931 100644
      buildToolsVersion getExtOrDefault('buildToolsVersion', "34.0.0")
  
 diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java
-index f994a0a..6d6d2ea 100644
+index f994a0a..7da38c1 100644
 --- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java
 +++ b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/RNBluetoothClassicModule.java
-@@ -248,6 +248,7 @@ public class RNBluetoothClassicModule
+@@ -37,6 +37,8 @@ import java.lang.reflect.InvocationTargetException;
+ import java.lang.reflect.Method;
+ import java.util.Collection;
+ import java.util.Collections;
++import java.util.HashSet;
++import java.util.Set;
+ import java.util.Map;
+ import java.util.Properties;
+ import java.util.concurrent.ConcurrentHashMap;
+@@ -248,6 +250,7 @@ public class RNBluetoothClassicModule
  
          getReactApplicationContext().addActivityEventListener(this);
          getReactApplicationContext().addLifecycleEventListener(this);
@@ -25,7 +34,7 @@ index f994a0a..6d6d2ea 100644
      }
      // endregion
  
-@@ -450,6 +451,49 @@ public class RNBluetoothClassicModule
+@@ -450,6 +453,49 @@ public class RNBluetoothClassicModule
          promise.resolve(checkBluetoothAdapter());
      }
  
@@ -75,6 +84,145 @@ index f994a0a..6d6d2ea 100644
      /**
       * Retrieves the currently bonded devices. Bonded devices may or may not be
       * connected. This
+@@ -489,8 +535,27 @@ public class RNBluetoothClassicModule
+     @SuppressWarnings("unused")
+     public void getConnectedDevices(Promise promise) {
+         WritableArray connected = Arguments.createArray();
++        Set<String> added = new HashSet<>();
++
+         for (DeviceConnection connection : mConnections.values()) {
+-            connected.pushMap(new NativeDevice(connection.getDevice()).map());
++            if (connection.getDevice() != null) {
++                connected.pushMap(new NativeDevice(connection.getDevice()).map());
++                added.add(connection.getDevice().getAddress());
++            }
++        }
++
++        if (mAdapter != null && mAdapter.isEnabled()) {
++            try {
++                for (BluetoothDevice device : mAdapter.getBondedDevices()) {
++                    if (device != null && device.getAddress() != null && !added.contains(device.getAddress())) {
++                        NativeDevice nativeDev = new NativeDevice(device);
++                        if (nativeDev.isConnected()) {
++                            connected.pushMap(nativeDev.map());
++                            added.add(device.getAddress());
++                        }
++                    }
++                }
++            } catch (Exception ignored) {}
+         }
+ 
+         Log.d(TAG, "getConnectedDevices: " + connected.toString());
+diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/device/NativeDevice.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/device/NativeDevice.java
+index 3e0c9cd..9cd3a16 100644
+--- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/device/NativeDevice.java
++++ b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/device/NativeDevice.java
+@@ -58,6 +58,31 @@ public class NativeDevice implements Mappable {
+         return (T) mExtra.put(key, value);
+     }
+ 
++    public boolean isConnected() {
++        try {
++            java.lang.reflect.Method isConnectedMethod = BluetoothDevice.class.getMethod("isConnected");
++            return (Boolean) isConnectedMethod.invoke(mDevice);
++        } catch (Exception e) {
++            return false;
++        }
++    }
++
++    public String getResolvedName() {
++        String name = mDevice.getName();
++        if (name == null || name.trim().isEmpty() || name.equalsIgnoreCase(mDevice.getAddress())) {
++            if (mExtra.containsKey("extraName") && mExtra.get("extraName") != null) {
++                name = mExtra.get("extraName").toString();
++            }
++        }
++        if (name == null || name.trim().isEmpty() || name.equalsIgnoreCase(mDevice.getAddress())) {
++            try {
++                java.lang.reflect.Method getAliasMethod = BluetoothDevice.class.getMethod("getAlias");
++                name = (String) getAliasMethod.invoke(mDevice);
++            } catch (Exception ignored) {}
++        }
++        return (name != null && !name.trim().isEmpty()) ? name.trim() : mDevice.getAddress();
++    }
++
+     private String getBlutoothTypeString() {
+         return switch (mDevice.getType()) {
+             case BluetoothDevice.DEVICE_TYPE_CLASSIC -> "CLASSIC";
+@@ -71,10 +96,11 @@ public class NativeDevice implements Mappable {
+     public WritableMap map() {
+         WritableMap mapped = Arguments.createMap();
+ 
+-        mapped.putString("name", mDevice.getName() != null ? mDevice.getName() : mDevice.getAddress());
++        mapped.putString("name", getResolvedName());
+         mapped.putString("address", mDevice.getAddress());
+         mapped.putString("id", mDevice.getAddress());
+         mapped.putBoolean("bonded", mDevice.getBondState() == BluetoothDevice.BOND_BONDED);
++        mapped.putBoolean("connected", isConnected());
+         mapped.putString("type", this.getBlutoothTypeString());
+ 
+         if (mDevice.getBluetoothClass() != null) {
+diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/DiscoveryReceiver.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/DiscoveryReceiver.java
+index 98e7d30..d930fc8 100644
+--- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/DiscoveryReceiver.java
++++ b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/DiscoveryReceiver.java
+@@ -39,23 +39,40 @@ public class DiscoveryReceiver extends BroadcastReceiver {
+     public void onReceive(Context context, Intent intent) {
+         String action = intent.getAction();
+ 
+-        if (BluetoothDevice.ACTION_FOUND.equals(action)) {
++        if (BluetoothDevice.ACTION_FOUND.equals(action) || BluetoothDevice.ACTION_NAME_CHANGED.equals(action)) {
+             BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
++            if (device == null || device.getAddress() == null) {
++                return;
++            }
++
++            String extraName = intent.getStringExtra(BluetoothDevice.EXTRA_NAME);
++            short rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE);
+ 
+             Log.d(this.getClass().getSimpleName(),
+-                    String.format("Discovery found device %s", device.getAddress()));
++                    String.format("Discovery device %s (action: %s, extraName: %s)", device.getAddress(), action, extraName));
+ 
+-            // Devices can be found multiple times, we don't want to duplicate the process if
+-            // we've found one.  Although, we can update the RSSI value I guess.  But that's for
+-            // another time.
+             if (!unpairedDevices.containsKey(device.getAddress())) {
+                 NativeDevice found = new NativeDevice(device);
+-                found.putExtra("rssi", intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE));
++                if (rssi != Short.MIN_VALUE) {
++                    found.putExtra("rssi", rssi);
++                }
++                if (extraName != null && !extraName.trim().isEmpty()) {
++                    found.putExtra("extraName", extraName.trim());
++                }
+ 
+-                mCallback.onDeviceDiscovered(found);
+                 unpairedDevices.put(device.getAddress(), found);
+-
+                 mCallback.onDeviceDiscovered(found);
++            } else {
++                NativeDevice existing = unpairedDevices.get(device.getAddress());
++                if (existing != null) {
++                    if (extraName != null && !extraName.trim().isEmpty()) {
++                        existing.putExtra("extraName", extraName.trim());
++                    }
++                    if (rssi != Short.MIN_VALUE) {
++                        existing.putExtra("rssi", rssi);
++                    }
++                    mCallback.onDeviceDiscovered(existing);
++                }
+             }
+         } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
+             Log.d(this.getClass().getSimpleName(),
+@@ -69,6 +86,7 @@ public class DiscoveryReceiver extends BroadcastReceiver {
+     public static IntentFilter intentFilter() {
+         IntentFilter intentFilter = new IntentFilter();
+         intentFilter.addAction(BluetoothDevice.ACTION_FOUND);
++        intentFilter.addAction(BluetoothDevice.ACTION_NAME_CHANGED);
+         intentFilter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
+ 
+         return intentFilter;
 diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/PairingReceiver.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/PairingReceiver.java
 index fef8352..1c9416c 100644
 --- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/PairingReceiver.java
