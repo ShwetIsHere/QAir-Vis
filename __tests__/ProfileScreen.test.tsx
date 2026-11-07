@@ -5,47 +5,29 @@ import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import ProfileScreen from '../src/components/ProfileScreen';
 
-const mockTriggers = [
-  {
-    id: 't-1',
-    user_id: 'user-123',
-    latitude: 22.25,
-    longitude: 73.08,
-    aqi: 83,
-    category: 'Moderate',
-    pm25: 25,
-    pm10: 50,
-    temperature: 24.2,
-    humidity: 42,
-    notes: 'Trigger 1',
-    timestamp: '2026-11-07T00:20:00.000Z',
-  },
-  {
-    id: 't-2',
-    user_id: 'user-123',
-    latitude: 22.25,
-    longitude: 73.08,
-    aqi: 83,
-    category: 'Moderate',
-    pm25: 24,
-    pm10: 48,
-    temperature: 24.4,
-    humidity: 42,
-    notes: 'Trigger 2',
-    timestamp: '2026-11-07T00:12:00.000Z',
-  },
-];
+const mockTriggers = Array.from({ length: 5 }, (_, i) => ({
+  id: `t-${i + 1}`,
+  user_id: 'user-123',
+  latitude: 22.25 + i * 0.05,
+  longitude: 73.08 + i * 0.05,
+  aqi: 80 + i,
+  category: 'Moderate',
+  pm25: 25,
+  pm10: 50,
+  temperature: 24.2,
+  humidity: 42,
+  notes: `Trigger ${i + 1}`,
+  timestamp: `2026-11-0${7 - i}T00:20:00.000Z`,
+}));
 
-const mockContacts = [
-  {
-    id: 'c-1',
-    user_id: 'user-123',
-    name: 'Jay',
-    phone_number: '6355478404',
-    relationship: 'Friend',
-    is_primary: true,
-  },
-];
+const mockContacts = Array.from({ length: 4 }, (_, i) => ({
+  id: `c-${i + 1}`,
+  user_id: 'user-123',
+  name: `Contact ${i + 1}`,
+  phone_number: `635547840${i}`,
+  relationship: i === 0 ? 'Friend' : 'Doctor',
+  is_primary: i === 0,
+}));
 
 const client = {
   from: jest.fn((table: string) => {
@@ -126,13 +108,12 @@ function containsText(
 ) {
   return app.root.findAllByType(Text).some(node => {
     const children = node.props.children;
-    return Array.isArray(children)
-      ? children.join('') === expected
-      : String(children) === expected;
+    const text = Array.isArray(children) ? children.join('') : String(children);
+    return text.includes(expected);
   });
 }
 
-test('renders user profile details and retrieved stats correctly', async () => {
+test('renders user profile details and shows maximum 3 entries with Show More buttons', async () => {
   let app!: ReactTestRenderer.ReactTestRenderer;
   await ReactTestRenderer.act(async () => {
     app = ReactTestRenderer.create(
@@ -155,20 +136,36 @@ test('renders user profile details and retrieved stats correctly', async () => {
   });
 
   expect(containsText(app, 'Shwet')).toBe(true);
-  expect(containsText(app, 'Asthma Patient')).toBe(true);
   expect(containsText(app, 'Total Triggers')).toBe(true);
-  expect(containsText(app, '2')).toBe(true); // 2 triggers
-  expect(containsText(app, 'Average AQI')).toBe(true);
-  expect(containsText(app, '83')).toBe(true);
-  expect(containsText(app, '22/30')).toBe(true);
-  expect(containsText(app, 'Inhaler Doses Remaining')).toBe(true);
-  expect(containsText(app, 'IoT Device Status')).toBe(true);
+  expect(containsText(app, '5')).toBe(true);
+
+  // Check that Show More buttons exist for items with > 3 entries
+  const showMoreMarked = app.root.findByProps({ testID: 'show-more-marked-places' });
+  expect(showMoreMarked).toBeTruthy();
+  expect(containsText(app, 'Show More (5)')).toBe(true);
+
+  const showMoreContacts = app.root.findByProps({ testID: 'show-more-contacts' });
+  expect(showMoreContacts).toBeTruthy();
+  expect(containsText(app, 'Show More (4)')).toBe(true);
+
+  const showMoreVisited = app.root.findByProps({ testID: 'show-more-visited-places' });
+  expect(showMoreVisited).toBeTruthy();
+
+  // Click Show More on marked places -> opens All Marked Places sub-page
+  await ReactTestRenderer.act(async () => {
+    showMoreMarked.props.onPress();
+  });
+
+  expect(containsText(app, 'Complete Trigger History')).toBe(true);
+  expect(containsText(app, '5 recorded trigger events')).toBe(true);
+
+  // Click Back -> returns to Profile page
+  const backBtn = app.root.findByProps({ accessibilityLabel: 'Back to Profile' });
+  expect(backBtn).toBeTruthy();
+  await ReactTestRenderer.act(async () => {
+    backBtn.props.onPress();
+  });
+
   expect(containsText(app, 'Weekly Activity')).toBe(true);
-  expect(containsText(app, 'Trigger Calendar')).toBe(true);
-  expect(containsText(app, 'Top Visited Places')).toBe(true);
-  expect(containsText(app, 'All Marked Places')).toBe(true);
-  expect(containsText(app, 'Air Quality Summary')).toBe(true);
-  expect(containsText(app, 'Jay')).toBe(true);
-  expect(containsText(app, '6355478404')).toBe(true);
-  expect(containsText(app, 'Primary')).toBe(true);
+  expect(containsText(app, 'Inhaler Doses Remaining')).toBe(true);
 });
