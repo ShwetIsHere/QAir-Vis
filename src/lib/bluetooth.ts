@@ -1,52 +1,28 @@
 import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 
 export type BluetoothDevice = {
-  id: string;
+  id: string; // Hardware MAC Address (e.g. 00:11:22:33:44:55)
   name: string;
   model: string;
-  rssi: number; // Signal strength in dBm (e.g. -45 is strong, -85 is weak)
-  battery: number; // Battery percentage 0-100
-  type: 'inhaler' | 'sensor' | 'spirometer';
+  address: string;
+  rssi?: number;
+  battery?: number;
+  type: 'laptop' | 'tv' | 'phone' | 'inhaler' | 'sensor' | 'spirometer' | 'device';
   connected: boolean;
+  bonded?: boolean;
   dosesRecordedToday?: number;
 };
 
-// Available Bluetooth devices list for simulation / fallback in Expo Go
-export const DEFAULT_NEARBY_DEVICES: BluetoothDevice[] = [
-  {
-    id: 'BLE-INHALER-4092',
-    name: 'Smart Inhaler Pro',
-    model: 'Model SI-4092',
-    rssi: -48,
-    battery: 88,
-    type: 'inhaler',
-    connected: false,
-    dosesRecordedToday: 2,
-  },
-  {
-    id: 'BLE-QAIR-SENSOR-01',
-    name: 'QAir BreathLink Sensor',
-    model: 'Model BL-100',
-    rssi: -62,
-    battery: 74,
-    type: 'sensor',
-    connected: false,
-    dosesRecordedToday: 0,
-  },
-  {
-    id: 'BLE-SPIRO-TRACK-88',
-    name: 'SpiroTrack PEF Monitor',
-    model: 'Model ST-880',
-    rssi: -79,
-    battery: 95,
-    type: 'spirometer',
-    connected: false,
-    dosesRecordedToday: 1,
-  },
-];
-
 type DeviceListener = (devices: BluetoothDevice[]) => void;
 type ConnectionListener = (connectedDevice: BluetoothDevice | null) => void;
+
+let RNBluetoothClassic: any = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  RNBluetoothClassic = require('react-native-bluetooth-classic').default;
+} catch (e) {
+  // Native module not linked in current runtime (e.g. node test runner)
+}
 
 let BleManagerClass: any = null;
 try {
@@ -54,13 +30,13 @@ try {
   const BlePlx = require('react-native-ble-plx');
   BleManagerClass = BlePlx.BleManager;
 } catch (e) {
-  // Native module not linked in current runtime (e.g. Expo Go or node test environment)
+  // Not available
 }
 
 let bleManagerInstance: any = null;
 function getBleManager() {
   if (!bleManagerInstance && BleManagerClass) {
-    if (NativeModules.BleClient || NativeModules.BleManager) {
+    if (typeof NativeModules !== 'undefined' && NativeModules.BlePlx) {
       try {
         bleManagerInstance = new BleManagerClass();
       } catch (e) {
@@ -77,7 +53,6 @@ export async function requestBluetoothPermissions(): Promise<boolean> {
   }
 
   try {
-    // Android 12+ (API level 31+) requires runtime BLUETOOTH_SCAN and BLUETOOTH_CONNECT
     if (typeof Platform.Version === 'number' && Platform.Version >= 31) {
       const results = await PermissionsAndroid.requestMultiple([
         PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
@@ -89,33 +64,46 @@ export async function requestBluetoothPermissions(): Promise<boolean> {
         results[PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN] === PermissionsAndroid.RESULTS.GRANTED;
       const connectGranted =
         results[PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT] === PermissionsAndroid.RESULTS.GRANTED;
-      const locationGranted =
-        results[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION] === PermissionsAndroid.RESULTS.GRANTED;
 
-      return scanGranted && connectGranted && locationGranted;
+      return scanGranted && connectGranted;
     } else {
       const granted = await PermissionsAndroid.request(
         PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
         {
-          title: 'Location Permission for Bluetooth',
-          message: 'QAir needs location permission to scan and discover nearby Bluetooth devices.',
+          title: 'Bluetooth Permission',
+          message: 'QAir needs location and Bluetooth permission to discover nearby devices.',
           buttonPositive: 'OK',
         },
       );
       return granted === PermissionsAndroid.RESULTS.GRANTED;
     }
   } catch (error) {
-    console.warn('Bluetooth permission request failed:', error);
+    console.warn('Bluetooth permission request error:', error);
     return false;
   }
 }
 
-function inferDeviceType(name?: string | null): 'inhaler' | 'sensor' | 'spirometer' {
-  if (!name) return 'sensor';
-  const lower = name.toLowerCase();
-  if (lower.includes('inhaler') || lower.includes('puff') || lower.includes('dose')) return 'inhaler';
-  if (lower.includes('spiro') || lower.includes('pef') || lower.includes('flow')) return 'spirometer';
-  return 'sensor';
+function inferDeviceType(name?: string | null, deviceClass?: string | null): BluetoothDevice['type'] {
+  const text = `${name || ''} ${deviceClass || ''}`.toLowerCase();
+  if (text.includes('tv') || text.includes('stb') || text.includes('box') || text.includes('screen')) {
+    return 'tv';
+  }
+  if (text.includes('laptop') || text.includes('shwet') || text.includes('computer') || text.includes('pc') || text.includes('desktop')) {
+    return 'laptop';
+  }
+  if (text.includes('phone') || text.includes('wi-fi') || text.includes('mobile') || text.includes('galaxy') || text.includes('m30s')) {
+    return 'phone';
+  }
+  if (text.includes('inhaler') || text.includes('puff') || text.includes('dose') || text.includes('airsupra') || text.includes('ventolin')) {
+    return 'inhaler';
+  }
+  if (text.includes('spiro') || text.includes('pef') || text.includes('peak') || text.includes('lung')) {
+    return 'spirometer';
+  }
+  if (text.includes('sensor') || text.includes('air') || text.includes('breath')) {
+    return 'sensor';
+  }
+  return 'device';
 }
 
 class BluetoothService {
@@ -124,9 +112,18 @@ class BluetoothService {
   private discoveredDevices: BluetoothDevice[] = [];
   private deviceListeners: Set<DeviceListener> = new Set();
   private connectionListeners: Set<ConnectionListener> = new Set();
+  private mockDevicesForTesting: BluetoothDevice[] | null = null;
 
-  public isNativeBleSupported(): boolean {
-    return !!(getBleManager() && (NativeModules.BleClient || NativeModules.BleManager));
+  public setMockDevicesForTesting(devices: BluetoothDevice[] | null) {
+    this.mockDevicesForTesting = devices;
+  }
+
+  public isClassicSupported(): boolean {
+    return !!(typeof NativeModules !== 'undefined' && NativeModules.RNBluetoothClassic && RNBluetoothClassic);
+  }
+
+  public isBleSupported(): boolean {
+    return !!(typeof NativeModules !== 'undefined' && NativeModules.BlePlx && getBleManager());
   }
 
   public getDiscoveredDevices(): BluetoothDevice[] {
@@ -163,8 +160,8 @@ class BluetoothService {
     );
   }
 
-  // Scan for nearby devices
-  public async scanForDevices(durationMs = 3000): Promise<BluetoothDevice[]> {
+  // Pure Live Scanning: Discovers paired devices + live available Bluetooth devices
+  public async scanForDevices(durationMs = 6000): Promise<BluetoothDevice[]> {
     if (this.isScanning) {
       return this.discoveredDevices;
     }
@@ -173,73 +170,9 @@ class BluetoothService {
     this.discoveredDevices = [];
     this.notifyDeviceListeners();
 
-    const manager = getBleManager();
-    const hasNativeBridge = !!(NativeModules.BleClient || NativeModules.BleManager);
-
-    // If native BLE is available in this runtime (development build / APK)
-    if (manager && hasNativeBridge) {
-      const permissionsGranted = await requestBluetoothPermissions();
-      if (!permissionsGranted) {
-        this.isScanning = false;
-        return this.discoveredDevices;
-      }
-
-      return new Promise(resolve => {
-        const foundMap = new Map<string, BluetoothDevice>();
-
-        try {
-          manager.startDeviceScan(null, { allowDuplicates: false }, (error: any, device: any) => {
-            if (error) {
-              console.warn('BLE scanning error:', error);
-              try {
-                manager.stopDeviceScan();
-              } catch (_) {}
-              this.isScanning = false;
-              resolve([...this.discoveredDevices]);
-              return;
-            }
-
-            if (device) {
-              const displayName =
-                device.name ||
-                device.localName ||
-                (device.id ? `BLE Device (${device.id.slice(-5)})` : 'Nearby Device');
-              const type = inferDeviceType(displayName);
-              const existing = foundMap.get(device.id);
-
-              const devObj: BluetoothDevice = {
-                id: device.id,
-                name: displayName,
-                model: device.name ? 'BLE Peripheral' : 'Bluetooth LE',
-                rssi: device.rssi ?? -70,
-                battery: existing?.battery ?? 80,
-                type,
-                connected: this.connectedDevice?.id === device.id,
-                dosesRecordedToday: existing?.dosesRecordedToday ?? 0,
-              };
-
-              foundMap.set(device.id, devObj);
-              this.discoveredDevices = Array.from(foundMap.values());
-              this.notifyDeviceListeners();
-            }
-          });
-        } catch (err) {
-          console.warn('Failed to start device scan:', err);
-        }
-
-        setTimeout(() => {
-          try {
-            manager.stopDeviceScan();
-          } catch (_) {}
-          this.isScanning = false;
-          resolve([...this.discoveredDevices]);
-        }, durationMs);
-      });
-    }
-
-    // Fallback simulation for Expo Go or automated test runner
-    if (durationMs <= 50) {
-      this.discoveredDevices = DEFAULT_NEARBY_DEVICES.map(d => ({
+    // Automated unit tests runner fixture only
+    if (this.mockDevicesForTesting && Array.isArray(this.mockDevicesForTesting)) {
+      this.discoveredDevices = this.mockDevicesForTesting.map(d => ({
         ...d,
         connected: this.connectedDevice?.id === d.id,
       }));
@@ -248,54 +181,166 @@ class BluetoothService {
       return this.discoveredDevices;
     }
 
-    return new Promise(resolve => {
-      const totalDevices = DEFAULT_NEARBY_DEVICES.length;
-      let discoveredCount = 0;
-      const intervalTime = Math.max(30, Math.floor(durationMs / (totalDevices + 1)));
+    const hasClassicBridge = !!(typeof NativeModules !== 'undefined' && NativeModules.RNBluetoothClassic && RNBluetoothClassic);
+    const hasBleBridge = !!(typeof NativeModules !== 'undefined' && NativeModules.BlePlx && getBleManager());
 
-      const interval = setInterval(() => {
-        if (discoveredCount < totalDevices) {
-          const rawDevice = DEFAULT_NEARBY_DEVICES[discoveredCount];
-          const isConnected = this.connectedDevice?.id === rawDevice.id;
-          const jitter = Math.floor(Math.random() * 6) - 3;
+    const hasPermissions = await requestBluetoothPermissions();
+    if (!hasPermissions) {
+      console.warn('Bluetooth permissions were not granted by user.');
+      this.isScanning = false;
+      return this.discoveredDevices;
+    }
 
-          this.discoveredDevices.push({
-            ...rawDevice,
-            rssi: rawDevice.rssi + jitter,
-            connected: isConnected,
+    const foundMap = new Map<string, BluetoothDevice>();
+
+    // 1. CLASSIC BLUETOOTH (Discovers real paired devices like SHWET, and available devices like Wi-Fi and TV)
+    if (hasClassicBridge) {
+      try {
+        // Step 1A: Query Android's real bonded/paired devices from BluetoothAdapter
+        const bonded: any[] = await RNBluetoothClassic.getBondedDevices();
+        if (Array.isArray(bonded)) {
+          bonded.forEach(dev => {
+            const devId = dev.address || dev.id;
+            if (devId) {
+              const name = (dev.name || 'Paired Device').trim();
+              const isConn = this.connectedDevice?.id === devId;
+              foundMap.set(devId, {
+                id: devId,
+                name,
+                address: devId,
+                model: `Paired Device • ${dev.deviceClass || 'Bluetooth'}`,
+                type: inferDeviceType(name, dev.deviceClass),
+                connected: isConn,
+                bonded: true,
+                dosesRecordedToday: 0,
+              });
+            }
           });
-          this.notifyDeviceListeners();
-          discoveredCount += 1;
-        } else {
-          clearInterval(interval);
-          this.isScanning = false;
-          resolve([...this.discoveredDevices]);
         }
-      }, intervalTime);
+        this.discoveredDevices = Array.from(foundMap.values());
+        this.notifyDeviceListeners();
+
+        // Step 1B: Start Classic Bluetooth Discovery (discovers nearby available phones, TVs, PCs)
+        const discovered: any[] = await RNBluetoothClassic.startDiscovery();
+        if (Array.isArray(discovered)) {
+          discovered.forEach(dev => {
+            const devId = dev.address || dev.id;
+            if (devId && !foundMap.has(devId)) {
+              const name = (dev.name || '').trim();
+              if (name.length > 0) {
+                foundMap.set(devId, {
+                  id: devId,
+                  name,
+                  address: devId,
+                  model: `Available Device • MAC: ${devId}`,
+                  type: inferDeviceType(name, dev.deviceClass),
+                  connected: this.connectedDevice?.id === devId,
+                  bonded: false,
+                  dosesRecordedToday: 0,
+                });
+              }
+            }
+          });
+          this.discoveredDevices = Array.from(foundMap.values());
+          this.notifyDeviceListeners();
+        }
+      } catch (err) {
+        console.warn('Classic bluetooth discovery note:', err);
+      }
+    }
+
+    // 2. HYBRID BLE (Also catches any live Smart Inhalers or BLE sensors advertising nearby)
+    if (hasBleBridge) {
+      const bleManager = getBleManager();
+      try {
+        bleManager.startDeviceScan(null, { allowDuplicates: true, scanMode: 2 }, (error: any, device: any) => {
+          if (!error && device && device.id) {
+            const rawName = (device.name || device.localName || '').trim();
+            if (rawName.length > 0 && !foundMap.has(device.id)) {
+              foundMap.set(device.id, {
+                id: device.id,
+                name: rawName,
+                address: device.id,
+                model: `BLE Device • MAC: ${device.id}`,
+                rssi: typeof device.rssi === 'number' ? device.rssi : undefined,
+                type: inferDeviceType(rawName),
+                connected: this.connectedDevice?.id === device.id,
+                bonded: false,
+                dosesRecordedToday: 0,
+              });
+              this.discoveredDevices = Array.from(foundMap.values());
+              this.notifyDeviceListeners();
+            }
+          }
+        });
+      } catch (err) {
+        console.warn('BLE scan error:', err);
+      }
+    }
+
+    return new Promise(resolve => {
+      setTimeout(async () => {
+        if (hasClassicBridge) {
+          try {
+            await RNBluetoothClassic.cancelDiscovery();
+          } catch (_) {}
+        }
+        if (hasBleBridge) {
+          try {
+            getBleManager()?.stopDeviceScan();
+          } catch (_) {}
+        }
+        this.isScanning = false;
+        this.discoveredDevices = Array.from(foundMap.values());
+        this.notifyDeviceListeners();
+        resolve(this.discoveredDevices);
+      }, durationMs);
     });
   }
 
-  // Connect to a device
-  public async connect(deviceId: string, delayMs = 300): Promise<BluetoothDevice> {
+  // Real Authenticated Connection (Classic RFCOMM/SPP or BLE GATT)
+  public async connect(deviceId: string): Promise<BluetoothDevice> {
     const target = this.discoveredDevices.find(d => d.id === deviceId);
     if (!target) {
       throw new Error('Device not found or out of range.');
     }
 
-    const manager = getBleManager();
-    const hasNativeBridge = !!(NativeModules.BleClient || NativeModules.BleManager);
+    const hasClassicBridge = !!(typeof NativeModules !== 'undefined' && NativeModules.RNBluetoothClassic && RNBluetoothClassic);
+    const hasBleBridge = !!(typeof NativeModules !== 'undefined' && NativeModules.BlePlx && getBleManager());
 
-    if (manager && hasNativeBridge) {
+    // Connect via real Classic Bluetooth if available
+    if (hasClassicBridge && (target.bonded || !hasBleBridge)) {
       try {
-        await manager.connectToDevice(deviceId, { autoConnect: false });
-      } catch (e) {
-        console.warn('BLE connect warning (connecting with soft fallback):', e);
+        const connected = await RNBluetoothClassic.connectToDevice(deviceId);
+        const isConn = await connected.isConnected();
+        if (!isConn) {
+          throw new Error(`${target.name} refused socket connection.`);
+        }
+      } catch (err: any) {
+        const msg = err?.message || 'Device unreachable or refused connection';
+        throw new Error(`Could not connect to ${target.name}. Error: ${msg}. Make sure receiver Bluetooth is turned on and ready.`);
       }
-    } else if (delayMs > 0) {
-      await new Promise(resolve => setTimeout(resolve, delayMs));
+    } else if (hasBleBridge) {
+      // Connect via real BLE GATT
+      try {
+        const bleManager = getBleManager();
+        const connectedPeripheral = await bleManager.connectToDevice(deviceId, {
+          autoConnect: false,
+          timeout: 8000,
+        });
+        const isConn = await connectedPeripheral.isConnected();
+        if (!isConn) {
+          throw new Error(`${target.name} did not confirm connection.`);
+        }
+        await connectedPeripheral.discoverAllServicesAndCharacteristics();
+      } catch (err: any) {
+        const msg = err?.message || 'Receiver is turned off or out of range';
+        throw new Error(`Could not connect to ${target.name}. Error: ${msg}.`);
+      }
+    } else if (!this.mockDevicesForTesting) {
+      throw new Error('No native Bluetooth bridge available on this device.');
     }
 
-    // Disconnect previously connected device if any
     if (this.connectedDevice && this.connectedDevice.id !== deviceId) {
       this.connectedDevice.connected = false;
     }
@@ -303,7 +348,6 @@ class BluetoothService {
     target.connected = true;
     this.connectedDevice = { ...target };
 
-    // Update list
     this.discoveredDevices = this.discoveredDevices.map(d =>
       d.id === deviceId ? { ...d, connected: true } : { ...d, connected: false },
     );
@@ -313,22 +357,26 @@ class BluetoothService {
     return this.connectedDevice;
   }
 
-  // Disconnect device
+  // Disconnect from active device
   public async disconnect(): Promise<void> {
     if (!this.connectedDevice) {
       return;
     }
 
     const currentId = this.connectedDevice.id;
-    const manager = getBleManager();
-    const hasNativeBridge = !!(NativeModules.BleClient || NativeModules.BleManager);
+    const hasClassicBridge = !!(typeof NativeModules !== 'undefined' && NativeModules.RNBluetoothClassic && RNBluetoothClassic);
+    const hasBleBridge = !!(typeof NativeModules !== 'undefined' && NativeModules.BlePlx && getBleManager());
 
-    if (manager && hasNativeBridge) {
+    if (hasClassicBridge) {
       try {
-        await manager.cancelDeviceConnection(currentId);
-      } catch (e) {
-        console.warn('BLE disconnect error:', e);
-      }
+        await RNBluetoothClassic.disconnectFromDevice(currentId);
+      } catch (_) {}
+    }
+
+    if (hasBleBridge) {
+      try {
+        await getBleManager()?.cancelDeviceConnection(currentId);
+      } catch (_) {}
     }
 
     this.connectedDevice = null;

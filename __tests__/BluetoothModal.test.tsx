@@ -1,6 +1,6 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
-import { Text, Pressable } from 'react-native';
+import { Text } from 'react-native';
 import BluetoothModal from '../src/components/BluetoothModal';
 import { bluetoothService } from '../src/lib/bluetooth';
 
@@ -17,6 +17,22 @@ function containsText(
 
 beforeEach(async () => {
   await bluetoothService.disconnect();
+  bluetoothService.setMockDevicesForTesting([
+    {
+      id: 'BLE-INHALER-4092',
+      name: 'Smart Inhaler Pro',
+      model: 'Model SI-4092',
+      rssi: -48,
+      battery: 88,
+      type: 'inhaler',
+      connected: false,
+      dosesRecordedToday: 2,
+    },
+  ]);
+});
+
+afterEach(() => {
+  bluetoothService.setMockDevicesForTesting(null);
 });
 
 test('renders bluetooth modal, scans and connects to a nearby device', async () => {

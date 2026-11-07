@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import * as Notifications from 'expo-notifications';
 import {
   bluetoothService,
   type BluetoothDevice,
@@ -23,6 +25,52 @@ type BluetoothModalProps = {
   onSyncDoses?: (count: number) => void;
   scanDurationMs?: number;
 };
+
+let activeNotificationId: string | null = null;
+
+async function showActiveBluetoothNotification(deviceName: string) {
+  try {
+    if (Platform.OS === 'android' && Notifications.setNotificationChannelAsync) {
+      await Notifications.setNotificationChannelAsync('bluetooth-status', {
+        name: 'Bluetooth Status',
+        importance: Notifications.AndroidImportance.HIGH,
+        vibrationPattern: [0, 150],
+        lightColor: '#38bdf8',
+      });
+    }
+
+    if (Notifications.getPermissionsAsync && Notifications.requestPermissionsAsync) {
+      const perms = await Notifications.getPermissionsAsync();
+      if (perms?.status !== 'granted') {
+        await Notifications.requestPermissionsAsync();
+      }
+    }
+
+    if (Notifications.scheduleNotificationAsync) {
+      activeNotificationId = await Notifications.scheduleNotificationAsync({
+        content: {
+          title: 'QAir • Bluetooth Connected',
+          body: `Active connection established with: ${deviceName}`,
+          data: { type: 'bluetooth_status', deviceName },
+          priority: Notifications.AndroidNotificationPriority.HIGH,
+          sticky: true,
+        },
+        trigger: null,
+      });
+    }
+  } catch (err) {
+    console.warn('Could not post bluetooth system notification:', err);
+  }
+}
+
+async function dismissActiveBluetoothNotification() {
+  try {
+    if (activeNotificationId && Notifications.dismissNotificationAsync) {
+      await Notifications.dismissNotificationAsync(activeNotificationId);
+      activeNotificationId = null;
+    }
+  } catch (_) {}
+}
 
 export default function BluetoothModal({
   visible,
@@ -58,7 +106,7 @@ export default function BluetoothModal({
   async function handleScan() {
     setScanning(true);
     try {
-      await bluetoothService.scanForDevices(scanDurationMs ?? 1200);
+      await bluetoothService.scanForDevices(scanDurationMs ?? 4500);
     } finally {
       setScanning(false);
     }
@@ -69,12 +117,18 @@ export default function BluetoothModal({
     try {
       const connected = await bluetoothService.connect(device.id);
       onDeviceConnected?.(connected);
+      await showActiveBluetoothNotification(connected.name);
       Alert.alert(
-        'Device Paired & Connected',
-        `Successfully connected to ${device.name}. Inhaler dose tracking is now synchronized via Bluetooth.`,
+        'Connected & Authenticated',
+        `Successfully established live connection to ${device.name}. Check your phone navigation bar / notification panel to see the active connection status.`,
       );
     } catch (err) {
-      Alert.alert('Connection Failed', err instanceof Error ? err.message : 'Could not connect.');
+      Alert.alert(
+        'Connection Failed',
+        err instanceof Error
+          ? err.message
+          : 'Could not connect to device. Ensure receiver Bluetooth is turned on and ready to pair.',
+      );
     } finally {
       setConnectingId(null);
     }
@@ -83,6 +137,7 @@ export default function BluetoothModal({
   async function handleDisconnect() {
     try {
       await bluetoothService.disconnect();
+      await dismissActiveBluetoothNotification();
       onDeviceDisconnected?.();
     } catch (err) {
       console.warn('Disconnect error:', err);
@@ -103,11 +158,28 @@ export default function BluetoothModal({
     }, 1000);
   }
 
-  // Get signal bars icon & label based on RSSI
   function getSignalDetails(rssi: number) {
-    if (rssi >= -55) return { bars: 'wifi', label: 'Strong', color: '#10b981' };
-    if (rssi >= -75) return { bars: 'wifi', label: 'Good', color: '#38bdf8' };
-    return { bars: 'wifi', label: 'Fair', color: '#f59e0b' };
+    if (rssi >= -55) return { label: 'Strong', color: '#10b981' };
+    if (rssi >= -75) return { label: 'Good', color: '#38bdf8' };
+    return { label: 'Fair', color: '#f59e0b' };
+  }
+
+  function getDeviceIcon(type: BluetoothDevice['type']) {
+    if (type === 'laptop') return 'laptop';
+    if (type === 'tv') return 'television';
+    if (type === 'phone') return 'cellphone';
+    if (type === 'inhaler') return 'medical-bag';
+    if (type === 'spirometer') return 'gauge';
+    if (type === 'sensor') return 'access-point';
+    return 'bluetooth';
+  }
+
+  function getDeviceIconColor(type: BluetoothDevice['type']) {
+    if (type === 'laptop') return '#818cf8';
+    if (type === 'tv') return '#f59e0b';
+    if (type === 'phone') return '#38bdf8';
+    if (type === 'inhaler') return '#34d399';
+    return '#38bdf8';
   }
 
   return (
@@ -127,7 +199,7 @@ export default function BluetoothModal({
               </View>
               <View style={styles.headerTitleWrap}>
                 <Text style={styles.title}>Bluetooth Devices</Text>
-                <Text style={styles.subtitle}>Smart inhalers & IoT sensors</Text>
+                <Text style={styles.subtitle}>Available peripherals with active broadcasting</Text>
               </View>
             </View>
             <Pressable
@@ -141,7 +213,7 @@ export default function BluetoothModal({
             </Pressable>
           </View>
 
-          {/* Connected Device Banner if any */}
+          {/* Connected Device Banner if active */}
           {connectedDevice && (
             <View style={styles.connectedCard}>
               <View style={styles.connectedTopRow}>
@@ -162,10 +234,12 @@ export default function BluetoothModal({
               <Text style={styles.connectedDeviceModel}>{connectedDevice.model}</Text>
 
               <View style={styles.connectedStatsRow}>
-                <View style={styles.connectedStatItem}>
-                  <MaterialCommunityIcons name="battery-high" size={18} color="#10b981" />
-                  <Text style={styles.connectedStatText}>Battery {connectedDevice.battery}%</Text>
-                </View>
+                {connectedDevice.battery !== undefined && (
+                  <View style={styles.connectedStatItem}>
+                    <MaterialCommunityIcons name="battery-high" size={18} color="#10b981" />
+                    <Text style={styles.connectedStatText}>Battery {connectedDevice.battery}%</Text>
+                  </View>
+                )}
                 <View style={styles.connectedStatItem}>
                   <MaterialCommunityIcons name="bluetooth-connect" size={18} color="#38bdf8" />
                   <Text style={styles.connectedStatText}>Signal {connectedDevice.rssi} dBm</Text>
@@ -196,11 +270,11 @@ export default function BluetoothModal({
               {scanning ? (
                 <>
                   <ActivityIndicator size="small" color="#38bdf8" />
-                  <Text style={styles.scanStatusText}>Scanning for nearby devices…</Text>
+                  <Text style={styles.scanStatusText}>Scanning for available devices…</Text>
                 </>
               ) : (
                 <Text style={styles.scanStatusText}>
-                  {devices.length} device{devices.length === 1 ? '' : 's'} discovered
+                  {devices.length} available device{devices.length === 1 ? '' : 's'}
                 </Text>
               )}
             </View>
@@ -221,7 +295,7 @@ export default function BluetoothModal({
             </Pressable>
           </View>
 
-          {/* Device List */}
+          {/* Real Device List */}
           <ScrollView
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
@@ -234,9 +308,9 @@ export default function BluetoothModal({
                   color="#64748b"
                   style={styles.emptyIcon}
                 />
-                <Text style={styles.emptyTitle}>No Devices Found</Text>
+                <Text style={styles.emptyTitle}>No Available Devices Found</Text>
                 <Text style={styles.emptyDesc}>
-                  Make sure your smart inhaler or Bluetooth sensor is powered on and in pairing range.
+                  Make sure your receiver or peripheral device has Bluetooth turned ON and is in discoverable / pairing mode nearby.
                 </Text>
               </View>
             ) : (
@@ -249,39 +323,44 @@ export default function BluetoothModal({
                   <View key={device.id} style={styles.deviceItem}>
                     <View style={styles.deviceIconBox}>
                       <MaterialCommunityIcons
-                        name={
-                          device.type === 'inhaler'
-                            ? 'medical-bag'
-                            : device.type === 'spirometer'
-                            ? 'gauge'
-                            : 'access-point'
-                        }
+                        name={getDeviceIcon(device.type)}
                         size={22}
-                        color="#38bdf8"
+                        color={getDeviceIconColor(device.type)}
                       />
                     </View>
 
                     <View style={styles.deviceInfo}>
-                      <Text style={styles.deviceName}>{device.name}</Text>
+                      <View style={styles.deviceNameRow}>
+                        <Text style={styles.deviceName}>{device.name}</Text>
+                        {(device.bonded || (device as any).isPaired) && (
+                          <View style={styles.pairedBadge}>
+                            <Text style={styles.pairedBadgeText}>Paired</Text>
+                          </View>
+                        )}
+                      </View>
                       <Text style={styles.deviceModel}>{device.model}</Text>
 
                       <View style={styles.deviceMetaRow}>
-                        <View style={styles.deviceMetaItem}>
-                          <MaterialCommunityIcons name="battery" size={14} color="#94a3b8" />
-                          <Text style={styles.deviceMetaText}>{device.battery}%</Text>
-                        </View>
-                        <View style={styles.deviceMetaItem}>
-                          <Ionicons name="cellular" size={14} color={signal.color} />
-                          <Text style={[styles.deviceMetaText, { color: signal.color }]}>
-                            {signal.label} ({device.rssi} dBm)
-                          </Text>
-                        </View>
+                        {device.battery !== undefined && (
+                          <View style={styles.deviceMetaItem}>
+                            <MaterialCommunityIcons name="battery" size={14} color="#94a3b8" />
+                            <Text style={styles.deviceMetaText}>{device.battery}%</Text>
+                          </View>
+                        )}
+                        {device.rssi !== undefined && (
+                          <View style={styles.deviceMetaItem}>
+                            <Ionicons name="cellular" size={14} color={signal.color} />
+                            <Text style={[styles.deviceMetaText, { color: signal.color }]}>
+                              {signal.label} ({device.rssi} dBm)
+                            </Text>
+                          </View>
+                        )}
                       </View>
                     </View>
 
                     {isConnected ? (
                       <View style={styles.connectedPill}>
-                        <Text style={styles.connectedPillText}>Paired</Text>
+                        <Text style={styles.connectedPillText}>Connected</Text>
                       </View>
                     ) : (
                       <Pressable
@@ -331,6 +410,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1e293b',
   },
   headerIconTitleRow: {
     flexDirection: 'row',
@@ -338,49 +420,43 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   headerIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#1e2c44',
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#2f4366',
   },
   headerTitleWrap: {
-    justifyContent: 'center',
+    gap: 2,
   },
   title: {
-    color: '#ffffff',
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '700',
+    color: '#ffffff',
   },
   subtitle: {
-    color: '#8e9cb2',
     fontSize: 12,
-    marginTop: 2,
+    color: '#94a3b8',
   },
   closeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#1a263d',
-    alignItems: 'center',
-    justifyContent: 'center',
+    padding: 6,
+    borderRadius: 8,
+    backgroundColor: '#1e293b',
   },
   connectedCard: {
-    backgroundColor: '#19263e',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 16,
+    backgroundColor: 'rgba(16, 185, 129, 0.08)',
     borderWidth: 1,
-    borderColor: '#2c4063',
+    borderColor: 'rgba(16, 185, 129, 0.35)',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
   },
   connectedTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: 8,
   },
   connectedBadgeRow: {
     flexDirection: 'row',
@@ -394,60 +470,59 @@ const styles = StyleSheet.create({
     backgroundColor: '#10b981',
   },
   connectedStatusText: {
-    color: '#10b981',
     fontSize: 12,
     fontWeight: '700',
+    color: '#10b981',
+    letterSpacing: 0.4,
     textTransform: 'uppercase',
-    letterSpacing: 0.5,
   },
   disconnectBadge: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,
-    backgroundColor: '#451a1a',
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.3)',
   },
   disconnectBadgeText: {
-    color: '#ef4444',
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: '600',
+    color: '#ef4444',
   },
   connectedDeviceName: {
-    color: '#ffffff',
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
+    color: '#ffffff',
   },
   connectedDeviceModel: {
-    color: '#8e9cb2',
     fontSize: 12,
+    color: '#94a3b8',
     marginTop: 2,
   },
   connectedStatsRow: {
     flexDirection: 'row',
     gap: 16,
     marginTop: 10,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#2b3d5c',
+    marginBottom: 14,
   },
   connectedStatItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   connectedStatText: {
-    color: '#cbd5e1',
     fontSize: 12,
-    fontWeight: '600',
+    color: '#cbd5e1',
+    fontWeight: '500',
   },
   syncButton: {
-    backgroundColor: '#2563eb',
-    borderRadius: 10,
-    height: 38,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    marginTop: 12,
+    gap: 8,
+    backgroundColor: '#3b82f6',
+    paddingVertical: 10,
+    borderRadius: 10,
   },
   syncButtonText: {
     color: '#ffffff',
@@ -458,10 +533,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 10,
-    marginBottom: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#21304a',
+    marginBottom: 12,
   },
   scanStatusRow: {
     flexDirection: 'row',
@@ -469,83 +541,105 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   scanStatusText: {
-    color: '#94a3b8',
     fontSize: 13,
+    fontWeight: '600',
+    color: '#94a3b8',
   },
   rescanButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: 8,
-    backgroundColor: '#19253d',
+    backgroundColor: 'rgba(56, 189, 248, 0.1)',
   },
   rescanButtonDisabled: {
     opacity: 0.5,
   },
   rescanText: {
-    color: '#38bdf8',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
+    color: '#38bdf8',
   },
   rescanTextDisabled: {
     color: '#64748b',
   },
   listContent: {
-    paddingBottom: 20,
+    gap: 10,
+    paddingBottom: 16,
   },
   emptyContainer: {
     alignItems: 'center',
+    justifyContent: 'center',
     paddingVertical: 40,
     paddingHorizontal: 20,
   },
   emptyIcon: {
     marginBottom: 12,
+    opacity: 0.6,
   },
   emptyTitle: {
-    color: '#ffffff',
     fontSize: 16,
     fontWeight: '700',
+    color: '#e2e8f0',
+    marginBottom: 6,
   },
   emptyDesc: {
-    color: '#8e9cb2',
-    fontSize: 13,
+    fontSize: 12,
+    color: '#64748b',
     textAlign: 'center',
-    marginTop: 6,
     lineHeight: 18,
   },
   deviceItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#172236',
+    backgroundColor: '#182438',
     borderRadius: 14,
-    padding: 12,
-    marginBottom: 10,
+    padding: 14,
     borderWidth: 1,
-    borderColor: '#263753',
+    borderColor: '#24344d',
   },
   deviceIconBox: {
-    width: 42,
-    height: 42,
+    width: 44,
+    height: 44,
     borderRadius: 12,
-    backgroundColor: '#1f2e48',
+    backgroundColor: '#0f172a',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
   },
   deviceInfo: {
     flex: 1,
+    gap: 2,
+  },
+  deviceNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  pairedBadge: {
+    backgroundColor: 'rgba(99, 102, 241, 0.2)',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(99, 102, 241, 0.45)',
+  },
+  pairedBadgeText: {
+    color: '#a5b4fc',
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
   },
   deviceName: {
-    color: '#ffffff',
     fontSize: 15,
     fontWeight: '700',
+    color: '#ffffff',
   },
   deviceModel: {
-    color: '#8e9cb2',
-    fontSize: 12,
-    marginTop: 1,
+    fontSize: 11,
+    color: '#64748b',
   },
   deviceMetaRow: {
     flexDirection: 'row',
@@ -559,32 +653,35 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   deviceMetaText: {
-    color: '#94a3b8',
     fontSize: 11,
+    color: '#94a3b8',
     fontWeight: '500',
   },
-  connectButton: {
-    backgroundColor: '#5b5dfa',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
-    minWidth: 72,
-    alignItems: 'center',
-  },
-  connectButtonText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '700',
-  },
   connectedPill: {
-    backgroundColor: '#064e3b',
+    backgroundColor: 'rgba(16, 185, 129, 0.15)',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.35)',
   },
   connectedPillText: {
-    color: '#34d399',
     fontSize: 12,
     fontWeight: '700',
+    color: '#10b981',
+  },
+  connectButton: {
+    backgroundColor: '#4f46e5',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 10,
+    minWidth: 78,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  connectButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#ffffff',
   },
 });
