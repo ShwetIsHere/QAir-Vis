@@ -9,6 +9,9 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.qairvis.app",
+      "config": {
+        "googleMapsApiKey": "AIzaSyAOVYRIgupAurZup5y1PRh8Ismb1A3lLao"
+      },
       "infoPlist": {
         "NSBluetoothAlwaysUsageDescription": "QAir needs Bluetooth to connect to your smart inhaler and air quality monitoring devices.",
         "NSBluetoothPeripheralUsageDescription": "QAir needs Bluetooth to communicate with smart inhaler devices."
@@ -16,6 +19,11 @@
     },
     "android": {
       "package": "com.qairvis.app",
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyAOVYRIgupAurZup5y1PRh8Ismb1A3lLao"
+        }
+      },
       "adaptiveIcon": {
         "foregroundImage": "./assets/logo.png",
         "backgroundColor": "#0b1220"
@@ -35,10 +43,18 @@
         "react-native-ble-plx",
         {
           "isBackgroundEnabled": false,
-          "modes": ["peripheral", "central"],
+          "modes": [
+            "peripheral",
+            "central"
+          ],
           "bluetoothAlwaysPermission": "Allow QAir to connect to your smart inhaler and air monitoring sensors."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "f14aa5cd-91d9-4a9a-b8b0-437a300f2736"
+      }
+    }
   }
 }

@@ -11,19 +11,38 @@
         "buildType": "apk"
       },
       "env": {
-        "APP_ENV": "development"
+        "APP_ENV": "development",
+        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyAOVYRIgupAurZup5y1PRh8Ismb1A3lLao",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://ptexxdbbyhejbucrztcn.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0ZXh4ZGJieWhlamJ1Y3J6dGNuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjAwMDc2NDIsImV4cCI6MjA3NTU4MzY0Mn0.6dSbQFnoGunEYUfsaaYIDFh3b_weadowLpJxCL240Bo",
+        "EXPO_PUBLIC_RISK_MODEL_API_URL": "http://10.225.226.52:8000/predict",
+        "EXPO_PUBLIC_AMBEE_API_KEY": "aa4d010531580dd2fb65a69ffac1f061df5f3144d3bf328b958da1f7f520c0f0"
       }
     },
     "preview": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyAOVYRIgupAurZup5y1PRh8Ismb1A3lLao",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://ptexxdbbyhejbucrztcn.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0ZXh4ZGJieWhlamJ1Y3J6dGNuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjAwMDc2NDIsImV4cCI6MjA3NTU4MzY0Mn0.6dSbQFnoGunEYUfsaaYIDFh3b_weadowLpJxCL240Bo",
+        "EXPO_PUBLIC_RISK_MODEL_API_URL": "http://10.225.226.52:8000/predict",
+        "EXPO_PUBLIC_AMBEE_API_KEY": "aa4d010531580dd2fb65a69ffac1f061df5f3144d3bf328b958da1f7f520c0f0"
       }
     },
     "production": {
       "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY": "AIzaSyAOVYRIgupAurZup5y1PRh8Ismb1A3lLao",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://ptexxdbbyhejbucrztcn.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0ZXh4ZGJieWhlamJ1Y3J6dGNuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjAwMDc2NDIsImV4cCI6MjA3NTU4MzY0Mn0.6dSbQFnoGunEYUfsaaYIDFh3b_weadowLpJxCL240Bo",
+        "EXPO_PUBLIC_RISK_MODEL_API_URL": "http://10.225.226.52:8000/predict",
+        "EXPO_PUBLIC_AMBEE_API_KEY": "aa4d010531580dd2fb65a69ffac1f061df5f3144d3bf328b958da1f7f520c0f0"
       }
     }
   },
