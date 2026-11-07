@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import MapScreen from '../src/components/MapScreen';
 
 const mockFitToCoordinates = jest.fn();
+const mockAnimateToRegion = jest.fn();
 
 jest.mock('react-native-maps', () => {
   const ReactLib = require('react');
@@ -15,17 +16,34 @@ jest.mock('react-native-maps', () => {
       {
         children,
         onMapReady,
+        onRegionChangeComplete,
       }: {
         children?: React.ReactNode;
         onMapReady?: () => void;
+        onRegionChangeComplete?: (region: {
+          latitude: number;
+          longitude: number;
+          latitudeDelta: number;
+          longitudeDelta: number;
+        }) => void;
       },
       ref: React.Ref<unknown>,
     ) => {
       ReactLib.useImperativeHandle(ref, () => ({
-        animateToRegion: jest.fn(),
+        animateToRegion: (region: {
+          latitude: number;
+          longitude: number;
+          latitudeDelta: number;
+          longitudeDelta: number;
+        }) => {
+          mockAnimateToRegion(region);
+          onRegionChangeComplete?.(region);
+        },
         fitToCoordinates: mockFitToCoordinates,
       }));
-      ReactLib.useEffect(() => onMapReady?.(), [onMapReady]);
+      ReactLib.useEffect(() => {
+        onMapReady?.();
+      }, [onMapReady]);
       return ReactLib.createElement(ReactNative.View, null, children);
     },
   );
@@ -58,7 +76,7 @@ jest.mock('react-native-maps', () => {
     }: {
       children?: React.ReactNode;
       [key: string]: unknown;
-    }) => ReactLib.createElement(ReactNative.View, props, children),
+    }) => ReactLib.createElement('Marker', props, children),
     PROVIDER_GOOGLE: 'google',
   };
 });
@@ -66,7 +84,7 @@ jest.mock('react-native-maps', () => {
 jest.mock('expo-location', () => ({
   Accuracy: { Balanced: 3, Highest: 6 },
   getCurrentPositionAsync: jest.fn().mockResolvedValue({
-    coords: { latitude: 22.3, longitude: 70.78 },
+    coords: { latitude: 22.3, longitude: 70.78, accuracy: 78 },
   }),
   getForegroundPermissionsAsync: jest.fn().mockResolvedValue({ granted: true }),
   requestForegroundPermissionsAsync: jest
@@ -155,6 +173,7 @@ const user = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockFitToCoordinates.mockClear();
+  mockAnimateToRegion.mockClear();
   triggerSelect.mockClear();
   triggerRecords = [];
   triggerQueryError = null;
@@ -287,6 +306,13 @@ test('records location and Open-Meteo conditions in Supabase', async () => {
   expect(location.getCurrentPositionAsync).toHaveBeenLastCalledWith({
     accuracy: 6,
   });
+  expect(
+    app.root.findAll(
+      node =>
+        typeof node.props.children === 'string' &&
+        node.props.children.includes('Current location accuracy'),
+    ),
+  ).toHaveLength(0);
 
   await ReactTestRenderer.act(async () => {
     await app.root.findByProps({ testID: 'record-trigger' }).props.onPress();
@@ -374,6 +400,24 @@ test('retries trigger insert with core fields when optional columns are missing'
   fetchMock.mockRestore();
 });
 
+test('hides the successful trigger message after three seconds', async () => {
+  const fetchMock = openMeteoFetchMock();
+  const app = await renderMap();
+  jest.useFakeTimers();
+
+  await ReactTestRenderer.act(async () => {
+    await app.root.findByProps({ testID: 'record-trigger' }).props.onPress();
+  });
+  expect(containsText(app, 'Trigger recorded · AQI 42 · 32°C')).toBe(true);
+
+  await ReactTestRenderer.act(async () => {
+    jest.advanceTimersByTime(3000);
+  });
+  expect(containsText(app, 'Trigger recorded · AQI 42 · 32°C')).toBe(false);
+  jest.useRealTimers();
+  fetchMock.mockRestore();
+});
+
 test('renders recorded marks and opens the weather detail view', async () => {
   const trigger = {
     id: 'trigger-1',
@@ -444,6 +488,45 @@ test('renders recorded marks and opens the weather detail view', async () => {
     containsText(app, 'Check the AQI before spending time outdoors.'),
   ).toBe(true);
   fetchMock.mockRestore();
+});
+
+test('renders nearby triggers as individual map markers', async () => {
+  triggerRecords = [0, 1, 2].map(index => ({
+    id: `individual-trigger-${index}`,
+    user_id: user.id,
+    latitude: 22.3 + index * 0.00009,
+    longitude: 70.78,
+    aqi: 42,
+    category: 'Good',
+    pm25: 11,
+    pm10: 22,
+    temperature: 32,
+    humidity: 48,
+    notes: null,
+    timestamp: '2026-04-10T12:00:00.000Z',
+  }));
+  const app = await renderMap();
+
+  const markers = app.root.findAll(
+    node =>
+      String(node.type) === 'Marker' && node.props.testID === 'trigger-marker',
+  );
+  expect(markers).toHaveLength(3);
+  expect(markers.map(marker => marker.props.coordinate)).toEqual([
+    { latitude: 22.3, longitude: 70.78 },
+    { latitude: 22.30009, longitude: 70.78 },
+    { latitude: 22.30018, longitude: 70.78 },
+  ]);
+  expect(
+    markers.every(
+      marker => marker.props.accessibilityLabel === 'Recorded trigger location',
+    ),
+  ).toBe(true);
+
+  await ReactTestRenderer.act(() => {
+    markers[0].props.onPress();
+  });
+  expect(containsText(app, 'Location Weather')).toBe(true);
 });
 
 test('shows the Edge Function error body for failed suggestions', async () => {
@@ -528,6 +611,49 @@ test('shows and notifies when five or more triggers are within 200 meters', asyn
       trigger: null,
     }),
   );
+});
+
+test('shows the notification failure and its cause on the map', async () => {
+  triggerRecords = Array.from({ length: 5 }, (_, index) => ({
+    id: `notification-error-trigger-${index}`,
+    user_id: user.id,
+    latitude: 22.3,
+    longitude: 70.78,
+    aqi: 42,
+    category: 'Good',
+    pm25: 11,
+    pm10: 22,
+    temperature: 32,
+    humidity: 48,
+    notes: null,
+    timestamp: '2026-04-10T12:00:00.000Z',
+  }));
+  const notifications = jest.requireMock('expo-notifications') as {
+    scheduleNotificationAsync: jest.Mock;
+  };
+  notifications.scheduleNotificationAsync.mockRejectedValueOnce(
+    Object.assign(
+      new Error(
+        "Call to function 'scheduleNotificationAsync' has been rejected.",
+      ),
+      { cause: new Error('Android notification channel unavailable') },
+    ),
+  );
+
+  const app = await renderMap();
+  await ReactTestRenderer.act(async () => {
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+  });
+
+  expect(
+    app.root.findByProps({ testID: 'red-zone-notification-error' }),
+  ).toBeTruthy();
+  expect(
+    containsText(
+      app,
+      "Red zone detected, but notification failed: Call to function 'scheduleNotificationAsync' has been rejected. — Cause: Android notification channel unavailable",
+    ),
+  ).toBe(true);
 });
 
 test('shows a yellow zone for three or four nearby triggers', async () => {

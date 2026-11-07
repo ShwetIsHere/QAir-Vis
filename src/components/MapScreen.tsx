@@ -26,6 +26,7 @@ import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { fetchEnvironment, getAqiCategory } from '../lib/environment';
 import type { Environment } from '../lib/environment';
 import TriggerDetailScreen from './TriggerDetailScreen';
+import ProfileScreen from './ProfileScreen';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -133,6 +134,34 @@ function getErrorMessage(error: unknown) {
   return `${message}${code}${extra}`;
 }
 
+function getNotificationErrorMessage(error: unknown) {
+  const messages: string[] = [];
+  let current: unknown = error;
+  const seen = new Set<object>();
+
+  for (let depth = 0; depth < 4 && current; depth += 1) {
+    if (typeof current === 'string') {
+      if (!messages.includes(current)) messages.push(current);
+      break;
+    }
+    if (typeof current !== 'object') break;
+    if (seen.has(current)) break;
+    seen.add(current);
+    const details = current as { message?: unknown; cause?: unknown };
+    if (
+      typeof details.message === 'string' &&
+      !messages.includes(details.message)
+    ) {
+      messages.push(details.message);
+    }
+    current = details.cause;
+  }
+
+  return messages.length > 0
+    ? messages.join(' — Cause: ')
+    : 'Unknown notification error.';
+}
+
 function getTriggerLoadHint(error: unknown) {
   if (!error || typeof error !== 'object') return '';
   const details = error as { code?: unknown; message?: unknown };
@@ -174,6 +203,9 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
   const mapRef = useRef<MapView>(null);
   const [mapReady, setMapReady] = useState(false);
   const hasAutoFittedTriggers = useRef(false);
+  const triggerMessageTimeout = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const [region, setRegion] = useState(defaultRegion);
   const [deviceCoordinate, setDeviceCoordinate] = useState<LatLng | null>(null);
   const [hasLocationPermission, setHasLocationPermission] = useState(false);
@@ -203,6 +235,32 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
   const redZoneAlerted = useRef(false);
   const redZoneNotificationPending = useRef(false);
   const notificationPermissionRequested = useRef(false);
+  useEffect(
+    () => () => {
+      if (triggerMessageTimeout.current) {
+        clearTimeout(triggerMessageTimeout.current);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!triggerMessage.startsWith('Trigger recorded')) {
+      return;
+    }
+
+    triggerMessageTimeout.current = setTimeout(() => {
+      setTriggerMessage(current => (current === triggerMessage ? '' : current));
+      triggerMessageTimeout.current = null;
+    }, 3000);
+
+    return () => {
+      if (triggerMessageTimeout.current) {
+        clearTimeout(triggerMessageTimeout.current);
+        triggerMessageTimeout.current = null;
+      }
+    };
+  }, [triggerMessage]);
 
   const loadTriggers = useCallback(async () => {
     setTriggersLoading(true);
@@ -410,9 +468,9 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
       setRedZoneError('');
     } catch (error) {
       setRedZoneError(
-        error instanceof Error
-          ? `Red zone detected, but notification failed: ${error.message}`
-          : 'Red zone detected, but notification failed.',
+        `Red zone detected, but notification failed: ${getNotificationErrorMessage(
+          error,
+        )}`,
       );
     } finally {
       redZoneNotificationPending.current = false;
@@ -550,13 +608,6 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
       });
-      setLocationMessage(
-        position.coords.accuracy !== null && position.coords.accuracy > 20
-          ? `Current location accuracy is ±${Math.round(
-              position.coords.accuracy,
-            )} m; move outdoors for a stronger GPS fix.`
-          : '',
-      );
       setRegion(nextRegion);
       mapRef.current?.animateToRegion(nextRegion, 700);
     } catch {
@@ -673,6 +724,10 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
   }, [callPhoneNumber, client, sosBusy, user.id]);
 
   const recordTrigger = useCallback(async () => {
+    if (triggerMessageTimeout.current) {
+      clearTimeout(triggerMessageTimeout.current);
+      triggerMessageTimeout.current = null;
+    }
     setRecordingTrigger(true);
     setTriggerMessage('');
     try {
@@ -826,6 +881,22 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
     );
   }
 
+  if (profileOpen) {
+    return (
+      <ProfileScreen
+        client={client}
+        user={user}
+        onSignOut={signOut}
+        onSwitchToMap={() => setProfileOpen(false)}
+        onSelectTrigger={trigger => setSelectedTrigger(trigger)}
+        onTriggersUpdated={() => {
+          loadTriggers();
+          loadCount();
+        }}
+      />
+    );
+  }
+
   return (
     <View style={styles.screen}>
       <StatusBar barStyle="light-content" />
@@ -878,6 +949,7 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
               latitude: trigger.latitude,
               longitude: trigger.longitude,
             }}
+            accessibilityLabel="Recorded trigger location"
             onPress={() => setSelectedTrigger(trigger)}
             tracksViewChanges={false}
           >
@@ -973,13 +1045,10 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
       ) : null}
       {!!redZoneError && (
         <View
-          style={[
-            styles.triggerCountBadge,
-            styles.triggerNotificationErrorBadge,
-            { top: insets.top + 154 },
-          ]}
+          style={[styles.notificationErrorBanner, { top: insets.top + 154 }]}
+          testID="red-zone-notification-error"
         >
-          <Text style={styles.redZoneText}>{redZoneError}</Text>
+          <Text style={styles.notificationErrorText}>{redZoneError}</Text>
         </View>
       )}
       {!!signOutError && (
@@ -1399,7 +1468,23 @@ const styles = StyleSheet.create({
     backgroundColor: '#172239ed',
   },
   triggerErrorBadge: { backgroundColor: '#8f2f43' },
-  triggerNotificationErrorBadge: { backgroundColor: '#4b2632' },
+  notificationErrorBanner: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    zIndex: 10,
+    elevation: 10,
+    borderRadius: 12,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    backgroundColor: '#4b2632',
+  },
+  notificationErrorText: {
+    color: '#fff',
+    fontSize: 12,
+    lineHeight: 18,
+    flexShrink: 1,
+  },
   redZoneBanner: {
     position: 'absolute',
     alignSelf: 'center',
