@@ -1,0 +1,42 @@
+diff --git a/node_modules/react-native-bluetooth-classic/android/build.gradle b/node_modules/react-native-bluetooth-classic/android/build.gradle
+index 0daf907..6560931 100644
+--- a/node_modules/react-native-bluetooth-classic/android/build.gradle
++++ b/node_modules/react-native-bluetooth-classic/android/build.gradle
+@@ -23,6 +23,10 @@ android {
+         namespace = "kjd.reactnative.bluetooth"
+     }
+ 
++    buildFeatures {
++        buildConfig true
++    }
++    
+     compileSdkVersion getExtOrDefault('compileSdkVersion', 34)
+     buildToolsVersion getExtOrDefault('buildToolsVersion', "34.0.0")
+ 
+diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/PairingReceiver.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/PairingReceiver.java
+index fef8352..1c9416c 100644
+--- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/PairingReceiver.java
++++ b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/PairingReceiver.java
+@@ -10,8 +10,7 @@ import android.util.Log;
+ 
+ import com.facebook.react.bridge.LifecycleEventListener;
+ import com.facebook.react.bridge.ReactApplicationContext;
+-
+-import kjd.reactnative.bluetooth.BuildConfig;
++import com.facebook.react.BuildConfig;
+ import kjd.reactnative.bluetooth.device.NativeDevice;
+ 
+ /**
+diff --git a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/StateChangeReceiver.java b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/StateChangeReceiver.java
+index e797b85..1dc0b2b 100644
+--- a/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/StateChangeReceiver.java
++++ b/node_modules/react-native-bluetooth-classic/android/src/main/java/kjd/reactnative/bluetooth/receiver/StateChangeReceiver.java
+@@ -9,7 +9,7 @@ import android.util.Log;
+ 
+ import kjd.reactnative.bluetooth.RNBluetoothClassicModule;
+ import kjd.reactnative.bluetooth.BluetoothState;
+-import kjd.reactnative.bluetooth.BuildConfig;
++import com.facebook.react.BuildConfig;
+ 
+ /**
+  * Provides listening to {@link BluetoothAdapter#ACTION_STATE_CHANGED} events.

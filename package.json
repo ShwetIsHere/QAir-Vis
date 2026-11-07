@@ -8,7 +8,8 @@
     "ios": "expo start --ios",
     "lint": "eslint .",
     "start": "expo start",
-    "test": "jest"
+    "test": "jest",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
@@ -39,6 +40,7 @@
     "eslint": "^8.19.0",
     "jest": "~30.5.2",
     "jest-expo": "~58.0.14",
+    "patch-package": "^8.0.1",
     "prettier": "2.8.8",
     "react-test-renderer": "19.3.0",
     "typescript": "^6.0.3"
