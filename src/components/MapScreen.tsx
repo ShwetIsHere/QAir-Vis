@@ -28,6 +28,7 @@ import type { Environment } from '../lib/environment';
 import TriggerDetailScreen from './TriggerDetailScreen';
 import ProfileScreen from './ProfileScreen';
 import BluetoothModal from './BluetoothModal';
+import InhalerCounterModal from './InhalerCounterModal';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -219,6 +220,8 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
   const [triggersError, setTriggersError] = useState('');
   const [profileOpen, setProfileOpen] = useState(false);
   const [bluetoothModalOpen, setBluetoothModalOpen] = useState(false);
+  const [inhalerModalOpen, setInhalerModalOpen] = useState(false);
+  const lastDoseAlertLevel = useRef<'ok' | 'warning' | 'critical'>('ok');
   const [signOutError, setSignOutError] = useState('');
   const [recordingTrigger, setRecordingTrigger] = useState(false);
   const [triggerMessage, setTriggerMessage] = useState('');
@@ -316,6 +319,78 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
     }
   }, [client, user.id]);
 
+  const checkDoseNotifications = useCallback(
+    async (remaining: number, total: number) => {
+      try {
+        if (remaining < 5) {
+          if (lastDoseAlertLevel.current !== 'critical') {
+            lastDoseAlertLevel.current = 'critical';
+
+            if (Platform.OS === 'android') {
+              await Notifications.setNotificationChannelAsync('inhaler-alerts', {
+                name: 'Inhaler Dose Alerts',
+                importance: Notifications.AndroidImportance?.HIGH ?? 4,
+                vibrationPattern: [0, 500, 250, 500],
+                lightColor: '#ef4444',
+              });
+            }
+
+            let permission = await Notifications.getPermissionsAsync();
+            if (permission.status !== 'granted') {
+              permission = await Notifications.requestPermissionsAsync();
+            }
+            if (permission.status === 'granted') {
+              await Notifications.scheduleNotificationAsync({
+                content: {
+                  title: '🚨 STRICT WARNING: Inhaler Almost Empty!',
+                  body: `Strict warning: Only ${remaining} trigger${remaining === 1 ? '' : 's'} remaining out of ${total}! Refill your inhaler pills immediately.`,
+                  sound: true,
+                },
+                trigger: null,
+              });
+            }
+          }
+        } else if (remaining < 10) {
+          if (
+            lastDoseAlertLevel.current !== 'warning' &&
+            lastDoseAlertLevel.current !== 'critical'
+          ) {
+            lastDoseAlertLevel.current = 'warning';
+
+            if (Platform.OS === 'android') {
+              await Notifications.setNotificationChannelAsync('inhaler-alerts', {
+                name: 'Inhaler Dose Alerts',
+                importance: Notifications.AndroidImportance?.HIGH ?? 4,
+                vibrationPattern: [0, 250, 250, 250],
+                lightColor: '#f59e0b',
+              });
+            }
+
+            let permission = await Notifications.getPermissionsAsync();
+            if (permission.status !== 'granted') {
+              permission = await Notifications.requestPermissionsAsync();
+            }
+            if (permission.status === 'granted') {
+              await Notifications.scheduleNotificationAsync({
+                content: {
+                  title: '⚠️ Low Inhaler Warning',
+                  body: `There are only ${remaining} trigger${remaining === 1 ? '' : 's'} left out of ${total}. Please refill your inhaler again soon.`,
+                  sound: true,
+                },
+                trigger: null,
+              });
+            }
+          }
+        } else {
+          lastDoseAlertLevel.current = 'ok';
+        }
+      } catch (err) {
+        console.warn('Inhaler dose notification check failed:', err);
+      }
+    },
+    [],
+  );
+
   const loadCount = useCallback(async () => {
     setCountLoading(true);
     setCountError('');
@@ -335,6 +410,7 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
           remaining_doses: data.remaining_doses,
           total_doses: data.total_doses,
         });
+        checkDoseNotifications(data.remaining_doses, data.total_doses);
         return;
       }
 
@@ -355,12 +431,18 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
             throw fetchError;
           }
           setCount(existing);
+          if (existing) {
+            checkDoseNotifications(existing.remaining_doses, existing.total_doses);
+          }
           return;
         }
         throw insertError;
       }
 
       setCount(created);
+      if (created) {
+        checkDoseNotifications(created.remaining_doses, created.total_doses);
+      }
     } catch (loadError) {
       setCountError(
         loadError instanceof Error
@@ -370,7 +452,99 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
     } finally {
       setCountLoading(false);
     }
-  }, [client, user.id]);
+  }, [checkDoseNotifications, client, user.id]);
+
+  const handleResetCounter = useCallback(async () => {
+    try {
+      const total = count?.total_doses ?? 30;
+      const now = new Date().toISOString();
+      const updated = {
+        user_id: user.id,
+        remaining_doses: total,
+        total_doses: total,
+        last_reset_at: now,
+        updated_at: now,
+      };
+
+      const tableQuery = client.from('inhaler_count');
+      if (typeof tableQuery.upsert === 'function') {
+        const { error } = await tableQuery.upsert(updated, { onConflict: 'user_id' });
+        if (error) throw error;
+      }
+
+      setCount({ remaining_doses: total, total_doses: total });
+      lastDoseAlertLevel.current = 'ok';
+      setInhalerModalOpen(false);
+      Alert.alert(
+        'Inhaler Counter Reset',
+        `Remaining doses reset to full capacity: ${total}/${total} triggers.`,
+      );
+    } catch (err: any) {
+      Alert.alert('Reset Failed', err?.message || 'Could not reset inhaler counter.');
+    }
+  }, [client, count, user.id]);
+
+  const handleSetCustomTotal = useCallback(
+    async (newTotal: number, resetToFull: boolean) => {
+      try {
+        const now = new Date().toISOString();
+        const newRemaining = resetToFull
+          ? newTotal
+          : Math.min(count?.remaining_doses ?? newTotal, newTotal);
+        const updated = {
+          user_id: user.id,
+          remaining_doses: newRemaining,
+          total_doses: newTotal,
+          last_reset_at: resetToFull ? now : undefined,
+          updated_at: now,
+        };
+
+        const tableQuery = client.from('inhaler_count');
+        if (typeof tableQuery.upsert === 'function') {
+          const { error } = await tableQuery.upsert(updated, { onConflict: 'user_id' });
+          if (error) throw error;
+        }
+
+        setCount({ remaining_doses: newRemaining, total_doses: newTotal });
+        setInhalerModalOpen(false);
+        checkDoseNotifications(newRemaining, newTotal);
+        Alert.alert(
+          'Total Capacity Updated',
+          `Your inhaler is now set to ${newTotal} total triggers (${newRemaining}/${newTotal} available).`,
+        );
+      } catch (err: any) {
+        Alert.alert('Update Failed', err?.message || 'Could not update inhaler capacity.');
+      }
+    },
+    [checkDoseNotifications, client, count, user.id],
+  );
+
+  const handleAdjustDoses = useCallback(
+    async (amount: number) => {
+      if (!count) return;
+      const nextRemaining = Math.max(0, Math.min(count.total_doses, count.remaining_doses + amount));
+      const now = new Date().toISOString();
+      try {
+        const tableQuery = client.from('inhaler_count');
+        if (typeof tableQuery.upsert === 'function') {
+          await tableQuery.upsert(
+            {
+              user_id: user.id,
+              remaining_doses: nextRemaining,
+              total_doses: count.total_doses,
+              updated_at: now,
+            },
+            { onConflict: 'user_id' },
+          );
+        }
+        setCount({ remaining_doses: nextRemaining, total_doses: count.total_doses });
+        checkDoseNotifications(nextRemaining, count.total_doses);
+      } catch (err) {
+        console.warn('Manual dose adjustment failed:', err);
+      }
+    },
+    [checkDoseNotifications, client, count, user.id],
+  );
 
   const loadEnvironment = useCallback(
     async (coordinate = deviceCoordinate) => {
@@ -855,6 +1029,34 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
         );
       }
       await loadTriggers();
+
+      // Deduct 1 dose from inhaler count for this recorded puff
+      if (count && count.remaining_doses > 0) {
+        const nextRemaining = Math.max(0, count.remaining_doses - 1);
+        const now = new Date().toISOString();
+        try {
+          const tableQuery = client.from('inhaler_count');
+          if (typeof tableQuery.upsert === 'function') {
+            await tableQuery.upsert(
+              {
+                user_id: user.id,
+                remaining_doses: nextRemaining,
+                total_doses: count.total_doses,
+                updated_at: now,
+              },
+              { onConflict: 'user_id' },
+            );
+          }
+          setCount({
+            remaining_doses: nextRemaining,
+            total_doses: count.total_doses,
+          });
+          checkDoseNotifications(nextRemaining, count.total_doses);
+        } catch (countErr) {
+          console.warn('Failed to deduct inhaler dose for trigger:', countErr);
+        }
+      }
+
       setTriggerMessage(
         currentEnvironment
           ? `Trigger recorded · AQI ${Math.round(currentEnvironment.aqi)} · ${
@@ -871,7 +1073,7 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
     } finally {
       setRecordingTrigger(false);
     }
-  }, [client, loadEnvironment, loadTriggers, user.id]);
+  }, [checkDoseNotifications, client, count, loadEnvironment, loadTriggers, user.id]);
 
   if (selectedTrigger) {
     return (
@@ -985,10 +1187,19 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
       </View>
 
       <Pressable
+        testID="inhaler-counter-pill"
         accessibilityRole="button"
-        accessibilityLabel="Refresh inhaler count"
-        onPress={loadCount}
-        style={[styles.counter, { top: insets.top + 66 }]}
+        accessibilityLabel="Manage inhaler doses"
+        onPress={() => setInhalerModalOpen(true)}
+        style={[
+          styles.counter,
+          { top: insets.top + 66 },
+          count && count.remaining_doses < 5
+            ? styles.counterCritical
+            : count && count.remaining_doses < 10
+            ? styles.counterWarning
+            : null,
+        ]}
       >
         {countLoading ? (
           <ActivityIndicator color="#fff" size="small" />
@@ -1271,7 +1482,44 @@ export default function MapScreen({ client, user, onSignOut }: MapScreenProps) {
       <BluetoothModal
         visible={bluetoothModalOpen}
         onClose={() => setBluetoothModalOpen(false)}
-        onSyncDoses={() => loadCount()}
+        onSyncDoses={async (dosesToDeduct = 1) => {
+          if (!count) {
+            await loadCount();
+            return;
+          }
+          const nextRemaining = Math.max(0, count.remaining_doses - dosesToDeduct);
+          const now = new Date().toISOString();
+          try {
+            const tableQuery = client.from('inhaler_count');
+            if (typeof tableQuery.upsert === 'function') {
+              await tableQuery.upsert(
+                {
+                  user_id: user.id,
+                  remaining_doses: nextRemaining,
+                  total_doses: count.total_doses,
+                  updated_at: now,
+                },
+                { onConflict: 'user_id' },
+              );
+            }
+            setCount({
+              remaining_doses: nextRemaining,
+              total_doses: count.total_doses,
+            });
+            checkDoseNotifications(nextRemaining, count.total_doses);
+          } catch (e) {
+            console.warn('Failed to sync inhaler dose deduction:', e);
+          }
+        }}
+      />
+
+      <InhalerCounterModal
+        visible={inhalerModalOpen}
+        onClose={() => setInhalerModalOpen(false)}
+        count={count}
+        onResetCounter={handleResetCounter}
+        onSetCustomTotal={handleSetCustomTotal}
+        onAdjustDoses={handleAdjustDoses}
       />
     </View>
   );
@@ -1338,6 +1586,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
+  },
+  counterWarning: {
+    backgroundColor: '#d97706',
+  },
+  counterCritical: {
+    backgroundColor: '#dc2626',
   },
   counterText: { color: '#fff', fontSize: 15, fontWeight: '700' },
   errorNotice: {

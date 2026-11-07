@@ -117,6 +117,7 @@ const triggerInsert = jest.fn();
 const triggerRange = jest.fn();
 const triggerFunction = jest.fn();
 const triggerSelect = jest.fn();
+let inhalerCountData = { remaining_doses: 25, total_doses: 30 };
 let triggerRecords: Array<Record<string, unknown>> = [];
 let triggerQueryError: { code: string; message: string; hint?: string } | null =
   null;
@@ -128,10 +129,13 @@ const client = {
       const query = {
         select: jest.fn(),
         eq: jest.fn(),
-        maybeSingle: jest.fn().mockResolvedValue({
-          data: { remaining_doses: 25, total_doses: 30 },
-          error: null,
-        }),
+        maybeSingle: jest.fn().mockImplementation(() =>
+          Promise.resolve({
+            data: inhalerCountData,
+            error: null,
+          }),
+        ),
+        upsert: jest.fn().mockResolvedValue({ error: null }),
       };
       query.select.mockReturnValue(query);
       query.eq.mockReturnValue(query);
@@ -195,6 +199,7 @@ beforeEach(() => {
     data: { suggestion: 'Check the AQI before spending time outdoors.' },
     error: null,
   });
+  inhalerCountData = { remaining_doses: 25, total_doses: 30 };
 });
 
 async function renderMap() {
@@ -728,4 +733,59 @@ test('falls back to core trigger columns when the weather migration is not appli
     'id, user_id, latitude, longitude, aqi, category, pm25, pm10, temperature, humidity, notes, timestamp',
   );
   expect(containsText(app, 'Couldn’t load map marks.')).toBe(false);
+});
+
+test('opens inhaler dose manager when 21/30 counter pill is clicked', async () => {
+  inhalerCountData = { remaining_doses: 21, total_doses: 30 };
+  const app = await renderMap();
+
+  const counterPill = app.root.findByProps({ testID: 'inhaler-counter-pill' });
+  expect(counterPill).toBeTruthy();
+
+  await ReactTestRenderer.act(async () => {
+    counterPill.props.onPress();
+  });
+
+  // Inhaler Dose Manager should be opened
+  expect(
+    app.root.findAllByType(Text).some(n => {
+      const c = n.props.children;
+      const t = Array.isArray(c) ? c.join('') : String(c);
+      return t.includes('Inhaler Dose Manager');
+    }),
+  ).toBe(true);
+});
+
+test('schedules low dose warning notification when triggers are below 10', async () => {
+  const Notifications = require('expo-notifications');
+  (Notifications.scheduleNotificationAsync as jest.Mock).mockClear();
+  inhalerCountData = { remaining_doses: 8, total_doses: 30 };
+
+  await renderMap();
+
+  expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(
+    expect.objectContaining({
+      content: expect.objectContaining({
+        title: expect.stringContaining('Low Inhaler Warning'),
+        body: expect.stringContaining('8 triggers left'),
+      }),
+    }),
+  );
+});
+
+test('schedules strict warning notification when triggers are below 5', async () => {
+  const Notifications = require('expo-notifications');
+  (Notifications.scheduleNotificationAsync as jest.Mock).mockClear();
+  inhalerCountData = { remaining_doses: 3, total_doses: 30 };
+
+  await renderMap();
+
+  expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(
+    expect.objectContaining({
+      content: expect.objectContaining({
+        title: expect.stringContaining('STRICT WARNING'),
+        body: expect.stringContaining('Refill your inhaler pills immediately'),
+      }),
+    }),
+  );
 });
